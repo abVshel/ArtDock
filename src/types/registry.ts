@@ -25,6 +25,8 @@ export interface RegistryApp {
   apkUrl: string;
   /** Direct URL to the application icon asset. */
   iconUrl: string;
+  /** Optional consumer-friendly summary points of new features. */
+  whatsNew?: string[] | string;
   /** Release notes / changelog text for the current build. */
   changelog: string;
   /** ISO-8601 timestamp string indicating the latest release update. */

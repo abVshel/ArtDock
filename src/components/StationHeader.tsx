@@ -1,7 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  type LayoutChangeEvent,
   Pressable,
   StyleSheet,
   Text,
@@ -38,9 +40,11 @@ const FILTER_OPTIONS: { key: AppFilterTab; label: string }[] = [
   { key: 'updates', label: 'Update' },
 ];
 
+const SEGMENT_PADDING = 4;
+
 /**
  * Clean consumer header featuring the ArtDock emblem, title, subtle sync
- * status indicator, Refresh/Settings icon actions, and segmented filter pills.
+ * status indicator, Refresh/Settings icon actions, and animated filter pills.
  */
 export function StationHeader({
   syncState,
@@ -53,6 +57,48 @@ export function StationHeader({
   const syncTheme = SYNC_STATUS_THEMES[syncState.status];
   const isSyncing = syncState.status === 'syncing';
   const timeText = formatRelativeSyncTime(syncState.lastSyncedAt);
+
+  const [containerWidth, setContainerWidth] = useState(0);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const hasInitializedIndicatorRef = useRef(false);
+
+  const tabWidth =
+    containerWidth > SEGMENT_PADDING * 2
+      ? (containerWidth - SEGMENT_PADDING * 2) / FILTER_OPTIONS.length
+      : 0;
+
+  const activeIndex = Math.max(
+    0,
+    FILTER_OPTIONS.findIndex((tab) => tab.key === activeFilter),
+  );
+
+  useEffect(() => {
+    if (tabWidth <= 0) {
+      return;
+    }
+
+    const targetX = activeIndex * tabWidth;
+    if (!hasInitializedIndicatorRef.current) {
+      hasInitializedIndicatorRef.current = true;
+      translateX.setValue(targetX);
+      return;
+    }
+
+    Animated.spring(translateX, {
+      toValue: targetX,
+      useNativeDriver: true,
+      damping: 20,
+      stiffness: 240,
+      mass: 0.85,
+    }).start();
+  }, [activeIndex, tabWidth, translateX]);
+
+  const handleSegmentedLayout = (event: LayoutChangeEvent) => {
+    const nextWidth = event.nativeEvent.layout.width;
+    if (Math.abs(nextWidth - containerWidth) > 0.5) {
+      setContainerWidth(nextWidth);
+    }
+  };
 
   return (
     <View style={styles.wrapper}>
@@ -123,7 +169,23 @@ export function StationHeader({
         </View>
       </View>
 
-      <View style={styles.segmentedContainer}>
+      <View
+        style={styles.segmentedContainer}
+        onLayout={handleSegmentedLayout}
+      >
+        {tabWidth > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.activeIndicator,
+              {
+                width: tabWidth,
+                transform: [{ translateX }],
+              },
+            ]}
+          />
+        ) : null}
+
         {FILTER_OPTIONS.map((tab) => {
           const selected = activeFilter === tab.key;
           const count = counts[tab.key];
@@ -135,7 +197,6 @@ export function StationHeader({
               accessibilityState={{ selected }}
               style={({ pressed }) => [
                 styles.segmentPill,
-                selected && styles.segmentPillActive,
                 pressed && !selected && styles.buttonPressed,
               ]}
             >
@@ -151,14 +212,20 @@ export function StationHeader({
                 style={[
                   styles.countPill,
                   selected && styles.countPillActive,
-                  tab.key === 'updates' && count > 0 && !selected && styles.countPillUpdateAlert,
+                  tab.key === 'updates' &&
+                    count > 0 &&
+                    !selected &&
+                    styles.countPillUpdateAlert,
                 ]}
               >
                 <Text
                   style={[
                     styles.countText,
                     selected && styles.countTextActive,
-                    tab.key === 'updates' && count > 0 && !selected && styles.countTextUpdateAlert,
+                    tab.key === 'updates' &&
+                      count > 0 &&
+                      !selected &&
+                      styles.countTextUpdateAlert,
                   ]}
                 >
                   {count}
@@ -235,13 +302,24 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   segmentedContainer: {
+    position: 'relative',
     flexDirection: 'row',
     backgroundColor: COLORS.card,
     borderRadius: RADII.full,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 4,
-    gap: 4,
+    padding: SEGMENT_PADDING,
+    overflow: 'hidden',
+  },
+  activeIndicator: {
+    position: 'absolute',
+    top: SEGMENT_PADDING,
+    bottom: SEGMENT_PADDING,
+    left: SEGMENT_PADDING,
+    borderRadius: RADII.full,
+    backgroundColor: COLORS.cardElevated,
+    borderWidth: 1,
+    borderColor: COLORS.accentBorder,
   },
   segmentPill: {
     flex: 1,
@@ -252,11 +330,6 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: SPACING.sm,
     borderRadius: RADII.full,
-  },
-  segmentPillActive: {
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.accentBorder,
   },
   segmentLabel: {
     color: COLORS.textSecondary,

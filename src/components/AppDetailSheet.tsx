@@ -1,13 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Image,
   Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,7 +19,10 @@ import {
   RADII,
   SPACING,
 } from '../constants/theme';
-import { formatIsoDate } from '../services/registryService';
+import {
+  extractWhatsNewItems,
+  formatIsoDate,
+} from '../services/registryService';
 import type {
   AppInstallAction,
   AppInstallProgress,
@@ -37,9 +42,8 @@ interface AppDetailSheetProps {
 }
 
 /**
- * Bottom sheet displaying comprehensive application details: icon, full
- * description, full release notes, last updated date, GitHub repository link,
- * and primary install/update/open action.
+ * Smoothly animated bottom sheet displaying "Apa Yang Baru?", full description,
+ * technical release notes, version comparison metadata, and action buttons.
  */
 export function AppDetailSheet({
   app,
@@ -51,11 +55,90 @@ export function AppDetailSheet({
   onPressRepo,
 }: AppDetailSheetProps) {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const sheetHiddenY = Math.max(480, Math.round(windowHeight * 0.72));
+
+  const [renderedApp, setRenderedApp] = useState<RegistryApp | null>(app);
   const [iconLoadFailed, setIconLoadFailed] = useState(false);
 
+  const renderedAppRef = useRef<RegistryApp | null>(app);
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const sheetTranslateY = useRef(new Animated.Value(sheetHiddenY)).current;
+  const isClosingRef = useRef(false);
+
+  const runCloseAnimation = useCallback(
+    (notifyParent: boolean) => {
+      if (isClosingRef.current) {
+        return;
+      }
+      isClosingRef.current = true;
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetTranslateY, {
+          toValue: sheetHiddenY,
+          duration: 210,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        isClosingRef.current = false;
+        renderedAppRef.current = null;
+        setRenderedApp(null);
+        if (notifyParent) {
+          onClose();
+        }
+      });
+    },
+    [backdropOpacity, onClose, sheetHiddenY, sheetTranslateY],
+  );
+
   useEffect(() => {
-    setIconLoadFailed(false);
-  }, [app?.id, app?.iconUrl]);
+    if (app) {
+      const isNewPresentation = renderedAppRef.current === null;
+      isClosingRef.current = false;
+      renderedAppRef.current = app;
+      setRenderedApp(app);
+      setIconLoadFailed(false);
+
+      if (isNewPresentation) {
+        backdropOpacity.setValue(0);
+        sheetTranslateY.setValue(sheetHiddenY);
+
+        Animated.parallel([
+          Animated.timing(backdropOpacity, {
+            toValue: 1,
+            duration: 220,
+            useNativeDriver: true,
+          }),
+          Animated.spring(sheetTranslateY, {
+            toValue: 0,
+            damping: 24,
+            stiffness: 240,
+            mass: 0.9,
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
+    } else if (renderedAppRef.current && !isClosingRef.current) {
+      runCloseAnimation(false);
+    }
+  }, [app, backdropOpacity, runCloseAnimation, sheetHiddenY, sheetTranslateY]);
+
+  const handleRequestClose = useCallback(() => {
+    if (!renderedApp) {
+      return;
+    }
+    runCloseAnimation(true);
+  }, [renderedApp, runCloseAnimation]);
+
+  const activeApp = app ?? renderedApp;
+  const whatsNewItems = useMemo(
+    () => (activeApp ? extractWhatsNewItems(activeApp) : []),
+    [activeApp],
+  );
 
   const actionTheme = ACTION_BUTTON_THEMES[action];
   const isBusy = Boolean(installProgress);
@@ -66,30 +149,37 @@ export function AppDetailSheet({
     ? installProgress?.phase === 'downloading'
       ? `Mengunduh ${percentage}%`
       : 'Membuka Installer...'
-    : action === 'update' && app
-      ? `Update ke v${app.version}`
+    : action === 'update' && activeApp
+      ? `Update ke v${activeApp.version}`
       : actionTheme.label;
 
   return (
     <Modal
-      visible={app !== null}
+      visible={renderedApp !== null}
       transparent
-      animationType="slide"
+      animationType="none"
       statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={handleRequestClose}
     >
       <View style={styles.overlay}>
         <Pressable
-          style={styles.backdrop}
-          onPress={onClose}
+          style={StyleSheet.absoluteFill}
+          onPress={handleRequestClose}
           accessibilityLabel="Tutup detail aplikasi"
-        />
+        >
+          <Animated.View
+            style={[styles.backdrop, { opacity: backdropOpacity }]}
+          />
+        </Pressable>
 
-        {app ? (
-          <View
+        {activeApp ? (
+          <Animated.View
             style={[
               styles.sheet,
-              { paddingBottom: Math.max(insets.bottom, SPACING.lg) },
+              {
+                paddingBottom: Math.max(insets.bottom, SPACING.lg),
+                transform: [{ translateY: sheetTranslateY }],
+              },
             ]}
           >
             <View style={styles.handleBar} />
@@ -99,11 +189,11 @@ export function AppDetailSheet({
                 <View style={styles.iconBox}>
                   {iconLoadFailed ? (
                     <Text style={styles.iconFallback}>
-                      {app.name.trim().charAt(0).toUpperCase() || '?'}
+                      {activeApp.name.trim().charAt(0).toUpperCase() || '?'}
                     </Text>
                   ) : (
                     <Image
-                      source={{ uri: app.iconUrl }}
+                      source={{ uri: activeApp.iconUrl }}
                       style={styles.iconImage}
                       onError={() => setIconLoadFailed(true)}
                     />
@@ -113,12 +203,12 @@ export function AppDetailSheet({
                 <View style={styles.heroInfo}>
                   <View style={styles.titleRow}>
                     <Text style={styles.title} numberOfLines={1}>
-                      {app.name}
+                      {activeApp.name}
                     </Text>
-                    <StatusBadge status={app.status} />
+                    <StatusBadge status={activeApp.status} />
                   </View>
                   <Text style={styles.versionSubtitle}>
-                    Tersedia: v{app.version} (build {app.buildNumber})
+                    Tersedia: v{activeApp.version} (build {activeApp.buildNumber})
                     {installedRecord
                       ? ` • Terpasang: v${installedRecord.versionName} (build ${
                           installedRecord.installedVersionCode ?? '-'
@@ -129,7 +219,7 @@ export function AppDetailSheet({
               </View>
 
               <Pressable
-                onPress={onClose}
+                onPress={handleRequestClose}
                 accessibilityRole="button"
                 accessibilityLabel="Tutup"
                 style={({ pressed }) => [
@@ -145,18 +235,45 @@ export function AppDetailSheet({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.scrollContent}
             >
+              {/* 1. APA YANG BARU? */}
               <View style={styles.block}>
-                <Text style={styles.sectionLabel}>Deskripsi</Text>
-                <Text style={styles.descriptionText}>{app.description}</Text>
-              </View>
-
-              <View style={styles.block}>
-                <Text style={styles.sectionLabel}>Catatan Rilis</Text>
-                <View style={styles.changelogSurface}>
-                  <Text style={styles.changelogBody}>{app.changelog}</Text>
+                <View style={styles.whatsNewTitleRow}>
+                  <Ionicons
+                    name="sparkles-outline"
+                    size={14}
+                    color={COLORS.accent}
+                  />
+                  <Text style={styles.whatsNewLabel}>APA YANG BARU?</Text>
+                </View>
+                <View style={styles.whatsNewCard}>
+                  {whatsNewItems.map((item, idx) => (
+                    <View key={`${idx}-${item}`} style={styles.whatsNewRow}>
+                      <View style={styles.whatsNewBullet} />
+                      <Text style={styles.whatsNewText}>{item}</Text>
+                    </View>
+                  ))}
                 </View>
               </View>
 
+              {/* 2. DESKRIPSI */}
+              <View style={styles.block}>
+                <Text style={styles.sectionLabel}>DESKRIPSI</Text>
+                <Text style={styles.descriptionText}>
+                  {activeApp.description}
+                </Text>
+              </View>
+
+              {/* 3. CATATAN RILIS */}
+              <View style={styles.block}>
+                <Text style={styles.sectionLabel}>CATATAN RILIS</Text>
+                <View style={styles.changelogSurface}>
+                  <Text style={styles.changelogBody}>
+                    {activeApp.changelog}
+                  </Text>
+                </View>
+              </View>
+
+              {/* 4. METADATA VERSI */}
               <View style={styles.metaCard}>
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Terpasang</Text>
@@ -172,29 +289,29 @@ export function AppDetailSheet({
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Tersedia</Text>
                   <Text style={styles.metaValueMono}>
-                    v{app.version} (build {app.buildNumber})
+                    v{activeApp.version} (build {activeApp.buildNumber})
                   </Text>
                 </View>
                 <View style={styles.metaDivider} />
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Diperbarui</Text>
                   <Text style={styles.metaValue}>
-                    {formatIsoDate(app.updatedAt)}
+                    {formatIsoDate(activeApp.updatedAt)}
                   </Text>
                 </View>
                 <View style={styles.metaDivider} />
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Package ID</Text>
-                  <Text style={styles.metaValueMono}>{app.id}</Text>
+                  <Text style={styles.metaValueMono}>{activeApp.id}</Text>
                 </View>
               </View>
             </ScrollView>
 
             <View style={styles.footerActions}>
               <Pressable
-                onPress={() => onPressRepo(app)}
+                onPress={() => onPressRepo(activeApp)}
                 accessibilityRole="link"
-                accessibilityLabel={`Buka repository GitHub ${app.name}`}
+                accessibilityLabel={`Buka repository GitHub ${activeApp.name}`}
                 style={({ pressed }) => [
                   styles.repoButton,
                   pressed && styles.pressed,
@@ -209,10 +326,10 @@ export function AppDetailSheet({
               </Pressable>
 
               <Pressable
-                onPress={() => onPressAction(app, action)}
+                onPress={() => onPressAction(activeApp, action)}
                 disabled={isBusy}
                 accessibilityRole="button"
-                accessibilityLabel={`${primaryLabel} ${app.name}`}
+                accessibilityLabel={`${primaryLabel} ${activeApp.name}`}
                 style={({ pressed }) => [
                   styles.primaryButton,
                   {
@@ -246,7 +363,7 @@ export function AppDetailSheet({
                 </Text>
               </Pressable>
             </View>
-          </View>
+          </Animated.View>
         ) : null}
       </View>
     </Modal>
@@ -270,7 +387,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderStrong,
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.md,
-    maxHeight: '84%',
+    maxHeight: '86%',
     gap: SPACING.md,
   },
   handleBar: {
@@ -349,6 +466,43 @@ const styles = StyleSheet.create({
   block: {
     gap: SPACING.sm,
   },
+  whatsNewTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  whatsNewLabel: {
+    color: COLORS.accent,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+  },
+  whatsNewCard: {
+    backgroundColor: COLORS.accentSoft,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.accentBorder,
+    padding: SPACING.md,
+    gap: SPACING.sm,
+  },
+  whatsNewRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: SPACING.sm,
+  },
+  whatsNewBullet: {
+    width: 6,
+    height: 6,
+    borderRadius: RADII.full,
+    backgroundColor: COLORS.accent,
+    marginTop: 7,
+  },
+  whatsNewText: {
+    color: COLORS.textPrimary,
+    fontSize: 13.5,
+    lineHeight: 20,
+    flex: 1,
+  },
   sectionLabel: {
     color: COLORS.textMuted,
     fontSize: 11,
@@ -370,8 +524,8 @@ const styles = StyleSheet.create({
   },
   changelogBody: {
     color: COLORS.textSecondary,
-    fontSize: 13.5,
-    lineHeight: 21,
+    fontSize: 13,
+    lineHeight: 20,
   },
   metaCard: {
     backgroundColor: COLORS.cardElevated,

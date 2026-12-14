@@ -3,10 +3,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AppState,
   FlatList,
+  LayoutAnimation,
+  Platform,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
+  UIManager,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -52,6 +55,13 @@ import type {
 
 const POST_INSTALL_POLL_INTERVAL_MS = 1500;
 const POST_INSTALL_POLL_MAX_DURATION_MS = 45000;
+
+if (
+  Platform.OS === 'android' &&
+  UIManager.setLayoutAnimationEnabledExperimental
+) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 interface FeedbackBannerState {
   message: string;
@@ -388,6 +398,11 @@ export function DashboardScreen() {
     [],
   );
 
+  const handleSelectFilter = useCallback((nextFilter: AppFilterTab) => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setActiveFilter(nextFilter);
+  }, []);
+
   const handleApkCacheCleared = useCallback(
     (deletedCount: number, freedBytes: number) => {
       if (deletedCount > 0) {
@@ -564,7 +579,7 @@ export function DashboardScreen() {
             syncState={syncState}
             activeFilter={activeFilter}
             counts={filterCounts}
-            onSelectFilter={setActiveFilter}
+            onSelectFilter={handleSelectFilter}
             onPressRefresh={() => {
               void runSync(true);
             }}

@@ -14,7 +14,6 @@ import {
   RADII,
   SPACING,
 } from '../constants/theme';
-import { summarizeChangelogLine } from '../services/registryService';
 import type {
   AppInstallAction,
   AppInstallProgress,
@@ -46,9 +45,9 @@ function getFallbackPalette(seed: string) {
 }
 
 /**
- * Clean consumer application card showing icon with aesthetic initial fallback,
- * app name, version badge, 1-line changelog preview, primary action button,
- * and smooth download progress bar. Tapping the card opens the full detail sheet.
+ * Minimalist consumer application card displaying only essential items:
+ * app icon, app name, version badge, and the primary action button
+ * (`Install`, `Update`, or `Buka`) with smooth download progress bar.
  */
 export function AppCard({
   app,
@@ -62,7 +61,6 @@ export function AppCard({
   const actionTheme = ACTION_BUTTON_THEMES[action];
   const initialLetter = app.name.trim().charAt(0).toUpperCase() || '?';
   const fallbackPalette = getFallbackPalette(app.id);
-  const changelogPreview = summarizeChangelogLine(app.changelog);
 
   const isBusy = Boolean(installProgress);
   const percentage = installProgress
@@ -120,10 +118,6 @@ export function AppCard({
               <Text style={styles.versionText}>v{app.version}</Text>
             </View>
           </View>
-
-          <Text style={styles.changelogLine} numberOfLines={1}>
-            {changelogPreview}
-          </Text>
         </View>
 
         <Pressable
@@ -194,8 +188,8 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   iconContainer: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     borderRadius: 14,
     backgroundColor: COLORS.cardElevated,
     borderWidth: 1,
@@ -210,12 +204,12 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   iconFallbackText: {
-    fontSize: 21,
+    fontSize: 20,
     fontWeight: '700',
   },
   infoBlock: {
     flex: 1,
-    gap: 4,
+    justifyContent: 'center',
   },
   titleLine: {
     flexDirection: 'row',
@@ -224,7 +218,7 @@ const styles = StyleSheet.create({
   },
   appName: {
     color: COLORS.textPrimary,
-    fontSize: 16,
+    fontSize: 16.5,
     fontWeight: '700',
     flexShrink: 1,
   },
@@ -233,18 +227,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
     borderRadius: RADII.full,
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     paddingVertical: 2,
+    flexShrink: 0,
   },
   versionText: {
     color: COLORS.textSecondary,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
-  },
-  changelogLine: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-    lineHeight: 17,
   },
   actionButton: {
     flexDirection: 'row',

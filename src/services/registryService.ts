@@ -64,6 +64,12 @@ function isValidRegistryApp(entry: unknown): entry is RegistryApp {
   }
   const app = entry as Record<string, unknown>;
   const buildNumber = parseValidBuildNumber(app.buildNumber);
+  const validWhatsNew =
+    app.whatsNew === undefined ||
+    typeof app.whatsNew === 'string' ||
+    (Array.isArray(app.whatsNew) &&
+      app.whatsNew.every((item) => typeof item === 'string'));
+
   return (
     typeof app.id === 'string' &&
     app.id.trim().length > 0 &&
@@ -76,6 +82,7 @@ function isValidRegistryApp(entry: unknown): entry is RegistryApp {
     typeof app.repoUrl === 'string' &&
     typeof app.apkUrl === 'string' &&
     typeof app.iconUrl === 'string' &&
+    validWhatsNew &&
     typeof app.changelog === 'string' &&
     typeof app.updatedAt === 'string'
   );
@@ -286,12 +293,79 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
 }
 
 /**
+ * Cleans a raw changelog line by removing markdown bullets, conventional-commit
+ * technical prefixes (`feat:`, `fix:`, `chore(release):`, etc.), and commit hashes.
+ */
+function cleanFeatureLine(rawLine: string): string {
+  let cleaned = rawLine
+    .replace(/^[\s•\-*+]+/, '')
+    .replace(/^\d+\.\s+/, '')
+    .replace(/^#{1,6}\s+/, '')
+    .replace(
+      /^(feat|fix|chore|refactor|perf|docs|style|build|ci|test|revert)(\([^)]+\))?!?:\s*/i,
+      '',
+    )
+    .replace(/\s*\(\[[a-f0-9]{6,}\]\([^)]+\)\)\s*$/i, '')
+    .replace(/\s*\([a-f0-9]{7,40}\)\s*$/i, '')
+    .trim();
+
+  if (!cleaned) {
+    return '';
+  }
+
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+/**
+ * Extracts consumer-friendly "Apa Yang Baru" highlight items from `app.whatsNew`,
+ * falling back to cleaned summary bullets parsed from `app.changelog`.
+ */
+export function extractWhatsNewItems(app: RegistryApp): string[] {
+  const rawItems = Array.isArray(app.whatsNew)
+    ? app.whatsNew
+    : typeof app.whatsNew === 'string'
+      ? app.whatsNew.split(/\r?\n/)
+      : [];
+
+  const explicitItems = rawItems
+    .map((line) => cleanFeatureLine(line))
+    .filter((line) => line.length > 0);
+
+  if (explicitItems.length > 0) {
+    return explicitItems.slice(0, 5);
+  }
+
+  const parsedLines = app.changelog
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^---+$/.test(line))
+    .map((line) => cleanFeatureLine(line))
+    .filter(
+      (line) => line.length > 0 && !/^v?\d+\.\d+\.\d+(-[^\s]+)?$/i.test(line),
+    );
+
+  const uniqueItems: string[] = [];
+  for (const item of parsedLines) {
+    if (!uniqueItems.includes(item)) {
+      uniqueItems.push(item);
+    }
+    if (uniqueItems.length >= 5) {
+      break;
+    }
+  }
+
+  return uniqueItems.length > 0
+    ? uniqueItems
+    : ['Pembaruan stabilitas dan peningkatan performa aplikasi.'];
+}
+
+/**
  * Produces a clean single-line summary from multi-line release notes.
  */
 export function summarizeChangelogLine(changelog: string): string {
   const firstLine = changelog
     .split(/\r?\n/)
-    .map((line) => line.replace(/^[•\-*\s]+/, '').trim())
+    .map((line) => cleanFeatureLine(line))
     .find((line) => line.length > 0);
   return firstLine || 'Pembaruan aplikasi tersedia.';
 }
