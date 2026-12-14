@@ -22,13 +22,25 @@ import {
   getApkCacheStats,
   openUnknownAppsSettings,
 } from '../services/apkInstallerService';
-import type { ArtDockPreferences } from '../types/registry';
+import type {
+  AppInstallProgress,
+  ArtDockPreferences,
+  InstalledAppRecord,
+  RegistryApp,
+} from '../types/registry';
 import { ArtDockLogo } from './ArtDockLogo';
 
 interface SettingsModalProps {
   visible: boolean;
   preferences: ArtDockPreferences;
   installPermissionGranted: boolean | null;
+  selfAppEntry: RegistryApp | null;
+  selfInstalledRecord: InstalledAppRecord;
+  hasSelfUpdate: boolean;
+  selfInstallProgress: AppInstallProgress | null;
+  isAnotherInstallBusy: boolean;
+  selfUpdateError?: string | null;
+  onPressSelfUpdate: (app: RegistryApp) => void;
   onClose: () => void;
   onToggleAutoCheckUpdates: (enabled: boolean) => Promise<void>;
   onRefreshInstallPermission: () => Promise<void>;
@@ -36,13 +48,20 @@ interface SettingsModalProps {
 }
 
 /**
- * Consumer-focused Settings sheet presenting APK installation permission
- * status, general update/cache preferences, and ArtDock version metadata.
+ * Consumer-focused Settings sheet presenting ArtDock self-update controls,
+ * APK installation permission status, general update/cache preferences, and metadata.
  */
 export function SettingsModal({
   visible,
   preferences,
   installPermissionGranted,
+  selfAppEntry,
+  selfInstalledRecord,
+  hasSelfUpdate,
+  selfInstallProgress,
+  isAnotherInstallBusy,
+  selfUpdateError,
+  onPressSelfUpdate,
   onClose,
   onToggleAutoCheckUpdates,
   onRefreshInstallPermission,
@@ -106,8 +125,22 @@ export function SettingsModal({
   };
 
   const isPermissionActive = localPermissionGranted === true;
-  const appVersion = appConfig.expo.version;
   const packageName = appConfig.expo.android.package;
+  const installedVersionLabel = `v${selfInstalledRecord.versionName} • Build ${
+    selfInstalledRecord.installedVersionCode ?? '-'
+  }`;
+  const isSelfBusy = Boolean(selfInstallProgress);
+  const selfPercentage = selfInstallProgress
+    ? Math.round(selfInstallProgress.progress * 100)
+    : 0;
+  const selfUpdateDisabled = isSelfBusy || isAnotherInstallBusy;
+  const selfUpdateButtonLabel = isSelfBusy
+    ? selfInstallProgress?.phase === 'downloading'
+      ? `Mengunduh ${selfPercentage}%`
+      : 'Membuka Installer...'
+    : selfAppEntry
+      ? `Perbarui ke v${selfAppEntry.version}`
+      : 'Perbarui';
 
   return (
     <Modal
@@ -159,7 +192,87 @@ export function SettingsModal({
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
           >
-            {/* 1. Status Izin Instalasi APK */}
+            {/* 1. Pembaruan ArtDock */}
+            <View style={styles.sectionCard}>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionTitle}>Pembaruan ArtDock</Text>
+                {hasSelfUpdate && selfAppEntry ? (
+                  <View style={styles.updateBadgeAvailable}>
+                    <View style={styles.updateBadgeDot} />
+                    <Text style={styles.updateBadgeText}>Versi Baru</Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.updateMetaList}>
+                <View style={styles.aboutMetaRow}>
+                  <Text style={styles.aboutMetaLabel}>Terpasang</Text>
+                  <Text style={styles.aboutMetaValue}>
+                    {installedVersionLabel}
+                  </Text>
+                </View>
+
+                {hasSelfUpdate && selfAppEntry ? (
+                  <View style={styles.aboutMetaRow}>
+                    <Text style={styles.aboutMetaLabel}>Tersedia</Text>
+                    <Text style={styles.updateTargetVersion}>
+                      {`v${selfAppEntry.version} • Build ${selfAppEntry.buildNumber}`}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              {hasSelfUpdate && selfAppEntry ? (
+                <>
+                  <Pressable
+                    onPress={() => onPressSelfUpdate(selfAppEntry)}
+                    disabled={selfUpdateDisabled}
+                    accessibilityRole="button"
+                    accessibilityLabel={selfUpdateButtonLabel}
+                    style={({ pressed }) => [
+                      styles.selfUpdateButton,
+                      pressed && !selfUpdateDisabled && styles.pressed,
+                      selfUpdateDisabled && styles.disabled,
+                    ]}
+                  >
+                    {isSelfBusy ? (
+                      <ActivityIndicator
+                        size="small"
+                        color={COLORS.accentText}
+                      />
+                    ) : (
+                      <Ionicons
+                        name="arrow-up-circle-outline"
+                        size={17}
+                        color={COLORS.accentText}
+                      />
+                    )}
+                    <Text style={styles.selfUpdateButtonText} numberOfLines={1}>
+                      {selfUpdateButtonLabel}
+                    </Text>
+                  </Pressable>
+
+                  {isSelfBusy ? (
+                    <View style={styles.progressTrack}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { width: `${selfPercentage}%` },
+                        ]}
+                      />
+                    </View>
+                  ) : null}
+                </>
+              ) : (
+                <Text style={styles.sectionHint}>Versi terbaru terpasang.</Text>
+              )}
+
+              {selfUpdateError ? (
+                <Text style={styles.selfUpdateErrorText}>{selfUpdateError}</Text>
+              ) : null}
+            </View>
+
+            {/* 2. Status Izin Instalasi APK */}
             <View style={styles.sectionCard}>
               <View style={styles.sectionHeaderRow}>
                 <Text style={styles.sectionTitle}>Izin Instalasi APK</Text>
@@ -221,7 +334,7 @@ export function SettingsModal({
               ) : null}
             </View>
 
-            {/* 2. Preferensi Umum & Cache */}
+            {/* 3. Preferensi Umum & Cache */}
             <View style={styles.sectionCard}>
               <Text style={styles.sectionTitle}>Preferensi Umum</Text>
 
@@ -313,7 +426,7 @@ export function SettingsModal({
               </Pressable>
             </View>
 
-            {/* 3. Tentang ArtDock */}
+            {/* 4. Tentang ArtDock */}
             <View style={styles.sectionCard}>
               <View style={styles.aboutHero}>
                 <ArtDockLogo size={48} />
@@ -322,9 +435,6 @@ export function SettingsModal({
                   <Text style={styles.aboutSubtitle}>
                     Station Aplikasi Android
                   </Text>
-                </View>
-                <View style={styles.versionChip}>
-                  <Text style={styles.versionChipText}>v{appVersion}</Text>
                 </View>
               </View>
 
@@ -561,7 +671,10 @@ const styles = StyleSheet.create({
     color: COLORS.textSecondary,
     fontSize: 12.5,
   },
-  versionChip: {
+  updateBadgeAvailable: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     backgroundColor: COLORS.accentSoft,
     borderWidth: 1,
     borderColor: COLORS.accentBorder,
@@ -569,10 +682,56 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.md,
     paddingVertical: 4,
   },
-  versionChipText: {
+  updateBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: RADII.full,
+    backgroundColor: COLORS.accent,
+  },
+  updateBadgeText: {
     color: COLORS.accent,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
+  },
+  updateMetaList: {
+    gap: SPACING.xs,
+  },
+  updateTargetVersion: {
+    color: COLORS.accent,
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontFamily: 'monospace',
+  },
+  selfUpdateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.accent,
+    borderRadius: RADII.md,
+    paddingVertical: 11,
+    paddingHorizontal: SPACING.md,
+  },
+  selfUpdateButtonText: {
+    color: COLORS.accentText,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 5,
+    borderRadius: RADII.full,
+    backgroundColor: COLORS.background,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: RADII.full,
+    backgroundColor: COLORS.accent,
+  },
+  selfUpdateErrorText: {
+    color: COLORS.warningText,
+    fontSize: 12,
+    lineHeight: 17,
   },
   aboutMetaRow: {
     flexDirection: 'row',

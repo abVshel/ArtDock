@@ -41,6 +41,34 @@ export function isSelfArtDockApp(packageId: string): boolean {
   return packageId.trim() === ARTDOCK_PACKAGE_ID;
 }
 
+export interface PartitionedRegistryApps {
+  catalogApps: RegistryApp[];
+  selfAppEntry: RegistryApp | null;
+}
+
+/**
+ * Separates the ArtDock self-release entry (`ARTDOCK_PACKAGE_ID`) from the
+ * external catalog applications so self-updates live outside the main list.
+ */
+export function partitionRegistryApps(
+  apps: RegistryApp[],
+): PartitionedRegistryApps {
+  const catalogApps: RegistryApp[] = [];
+  let selfAppEntry: RegistryApp | null = null;
+
+  for (const app of apps) {
+    if (isSelfArtDockApp(app.id)) {
+      if (!selfAppEntry || app.buildNumber >= selfAppEntry.buildNumber) {
+        selfAppEntry = app;
+      }
+    } else {
+      catalogApps.push(app);
+    }
+  }
+
+  return { catalogApps, selfAppEntry };
+}
+
 const VALID_APP_STATUSES = new Set<AppStatus>([
   'development',
   'beta',
@@ -51,6 +79,8 @@ const FETCH_TIMEOUT_MS = 12000;
 
 export interface RegistrySyncResult {
   registry: ArtDockRegistry;
+  catalogApps: RegistryApp[];
+  selfAppEntry: RegistryApp | null;
   status: RegistrySyncStatus;
   lastSyncedAt: string | null;
   noticeMessage?: string;
@@ -296,23 +326,81 @@ export async function fetchInstalledAppsMap(
 }
 
 /**
+ * Returns bundled fallback version metadata from `app.json` for ArtDock itself.
+ */
+export function getBundledSelfAppRecord(): InstalledAppRecord {
+  const rawCode = appConfig.expo.android?.versionCode;
+  const installedVersionCode =
+    typeof rawCode === 'number' && Number.isFinite(rawCode) && rawCode > 0
+      ? rawCode
+      : null;
+
+  return {
+    packageId: ARTDOCK_PACKAGE_ID,
+    versionName: appConfig.expo.version || '1.0.0',
+    installedVersionCode,
+  };
+}
+
+/**
+ * Queries the native Android bridge for ArtDock's installed package info,
+ * falling back to bundled `app.json` metadata when running in non-native mode.
+ */
+export async function fetchSelfInstalledRecord(
+  packageId: string = ARTDOCK_PACKAGE_ID,
+): Promise<InstalledAppRecord> {
+  const nativeRecord = await fetchSingleInstalledAppRecord(packageId);
+  if (nativeRecord) {
+    if (nativeRecord.installedVersionCode !== null) {
+      return nativeRecord;
+    }
+    const bundled = getBundledSelfAppRecord();
+    return {
+      ...nativeRecord,
+      installedVersionCode:
+        nativeRecord.versionName === bundled.versionName
+          ? bundled.installedVersionCode
+          : null,
+    };
+  }
+
+  return getBundledSelfAppRecord();
+}
+
+/**
+ * Returns true when a newer ArtDock release build is available in the
+ * registry compared to the currently installed ArtDock build.
+ */
+export function hasSelfAppUpdate(
+  selfAppEntry: RegistryApp | null,
+  selfInstalledRecord: InstalledAppRecord,
+): boolean {
+  if (!selfAppEntry) {
+    return false;
+  }
+  return (
+    resolveAppAction(selfAppEntry, {
+      [selfAppEntry.id]: selfInstalledRecord,
+    }) === 'update'
+  );
+}
+
+/**
  * Loads the initial registry on app startup from local cache when available,
  * falling back to `MOCK_REGISTRY` before the first live sync finishes.
  */
 export async function loadInitialRegistry(): Promise<RegistrySyncResult> {
   const cached = await loadCachedRegistry();
-  if (cached) {
-    return {
-      registry: cached.registry,
-      status: 'cached',
-      lastSyncedAt: cached.cachedAt,
-    };
-  }
+  const registry = cached ? cached.registry : MOCK_REGISTRY;
+  const lastSyncedAt = cached ? cached.cachedAt : MOCK_REGISTRY.lastUpdated;
+  const { catalogApps, selfAppEntry } = partitionRegistryApps(registry.apps);
 
   return {
-    registry: MOCK_REGISTRY,
+    registry,
+    catalogApps,
+    selfAppEntry,
     status: 'cached',
-    lastSyncedAt: MOCK_REGISTRY.lastUpdated,
+    lastSyncedAt,
   };
 }
 
@@ -371,6 +459,9 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
 
     const normalizedRegistry = parseAndNormalizeRegistry(parsedJson);
     const syncedAt = new Date().toISOString();
+    const { catalogApps, selfAppEntry } = partitionRegistryApps(
+      normalizedRegistry.apps,
+    );
 
     await saveCachedRegistry({
       registry: normalizedRegistry,
@@ -379,6 +470,8 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
 
     return {
       registry: normalizedRegistry,
+      catalogApps,
+      selfAppEntry,
       status: 'synced',
       lastSyncedAt: syncedAt,
       noticeMessage: 'Daftar aplikasi berhasil diperbarui.',
@@ -387,20 +480,18 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
     const reason = classifySyncError(error);
 
     const cached = await loadCachedRegistry();
-    if (cached) {
-      return {
-        registry: cached.registry,
-        status: 'offline',
-        lastSyncedAt: cached.cachedAt,
-        errorMessage: reason,
-        noticeMessage: `Offline (${reason})`,
-      };
-    }
+    const fallbackRegistry = cached ? cached.registry : MOCK_REGISTRY;
+    const lastSyncedAt = cached ? cached.cachedAt : MOCK_REGISTRY.lastUpdated;
+    const { catalogApps, selfAppEntry } = partitionRegistryApps(
+      fallbackRegistry.apps,
+    );
 
     return {
-      registry: MOCK_REGISTRY,
+      registry: fallbackRegistry,
+      catalogApps,
+      selfAppEntry,
       status: 'offline',
-      lastSyncedAt: MOCK_REGISTRY.lastUpdated,
+      lastSyncedAt,
       errorMessage: reason,
       noticeMessage: `Offline (${reason})`,
     };

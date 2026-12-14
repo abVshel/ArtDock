@@ -29,6 +29,7 @@ interface StationHeaderProps {
   syncState: RegistrySyncState;
   activeFilter: AppFilterTab;
   counts: FilterCounts;
+  hasSelfUpdate: boolean;
   onSelectFilter: (filter: AppFilterTab) => void;
   onPressRefresh: () => void;
   onPressSettings: () => void;
@@ -50,6 +51,7 @@ export function StationHeader({
   syncState,
   activeFilter,
   counts,
+  hasSelfUpdate,
   onSelectFilter,
   onPressRefresh,
   onPressSettings,
@@ -154,7 +156,11 @@ export function StationHeader({
           <Pressable
             onPress={onPressSettings}
             accessibilityRole="button"
-            accessibilityLabel="Pengaturan"
+            accessibilityLabel={
+              hasSelfUpdate
+                ? 'Pengaturan, pembaruan ArtDock tersedia'
+                : 'Pengaturan'
+            }
             style={({ pressed }) => [
               styles.iconButton,
               pressed && styles.buttonPressed,
@@ -165,6 +171,7 @@ export function StationHeader({
               size={19}
               color={COLORS.textPrimary}
             />
+            {hasSelfUpdate ? <View style={styles.settingsUpdateDot} /> : null}
           </Pressable>
         </View>
       </View>
@@ -308,6 +315,17 @@ const styles = StyleSheet.create({
     borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  settingsUpdateDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 8,
+    height: 8,
+    borderRadius: RADII.full,
+    backgroundColor: COLORS.accent,
+    borderWidth: 1.5,
+    borderColor: COLORS.card,
   },
   buttonPressed: {
     opacity: 0.76,

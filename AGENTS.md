@@ -18,8 +18,9 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
   - Nilai `status` rilis standar adalah `'stable'` (`AppStatus = 'development' | 'beta' | 'stable' | 'production'`).
   - Validasi manifest (`sanitizeRegistryApp()` dan `parseAndNormalizeRegistry()` di `src/services/registryService.ts`) **dilarang** menggagalkan seluruh fetch menjadi status `Offline` hanya karena satu entri di `apps` tidak valid atau memakai `status` tak dikenal. Saring entri yang valid, catat `console.warn` untuk item yang dilewati, dan berikan fallback `status` ke `'stable'` serta fallback aman untuk field opsional (`iconUrl`, `description`, `changelog`, `whatsNew`).
 - **Self-Update ArtDock**:
-  - Paket ArtDock sendiri (`com.artdock.station` dari `app.json`) tetap ditampilkan normal di daftar.
-  - Saat `action === 'open'`, tombol aksi untuk paket ArtDock wajib menampilkan `"Terpasang"` (`disabled`) di `AppCard.tsx` dan `AppDetailSheet.tsx` agar tidak membuka ulang dirinya sendiri secara melingkar. Saat `action === 'update'`, tombol `"Update"` tetap aktif untuk mengunduh dan memicu installer pembaruan.
+  - Paket ArtDock sendiri (`com.artdock.station` dari `app.json`) dipisahkan ke `selfAppEntry` oleh `partitionRegistryApps()` (`src/services/registryService.ts`), disembunyikan dari daftar `AppCard` utama di `DashboardScreen.tsx`, serta tidak ikut dihitung pada badge angka tab filter (`Semua`, `Terpasang`, `Update`).
+  - Deteksi ketersediaan pembaruan ArtDock membandingkan `fetchSelfInstalledRecord()` terhadap `selfAppEntry.buildNumber` secara numerik melalui `hasSelfAppUpdate()` / `resolveAppAction()`, dan ditandai dengan dot badge aksen pada tombol ikon Settings di `StationHeader.tsx` (`hasSelfUpdate`).
+  - Kontrol pembaruan ArtDock dikelola di dalam kartu `"Pembaruan ArtDock"` pada `SettingsModal.tsx` (menampilkan versi terpasang `vX.Y.Z • Build N`, subjudul `"Versi terbaru terpasang."` bila mutakhir, atau target versi terbaru dengan tombol `"Perbarui ke vX.Y.Z"` beserta progres unduh dan peluncuran installer APK langsung dari dalam modal).
 
 ---
 

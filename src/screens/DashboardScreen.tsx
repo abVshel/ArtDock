@@ -30,8 +30,12 @@ import {
   openUnknownAppsSettings,
 } from '../services/apkInstallerService';
 import {
+  ARTDOCK_PACKAGE_ID,
   fetchInstalledAppsMap,
+  fetchSelfInstalledRecord,
   fetchSingleInstalledAppRecord,
+  getBundledSelfAppRecord,
+  hasSelfAppUpdate,
   isSelfArtDockApp,
   loadInitialRegistry,
   openExternalUrl,
@@ -83,7 +87,10 @@ export function DashboardScreen() {
   const [preferences, setPreferences] =
     useState<ArtDockPreferences>(DEFAULT_PREFERENCES);
   const [apps, setApps] = useState<RegistryApp[]>([]);
+  const [selfAppEntry, setSelfAppEntry] = useState<RegistryApp | null>(null);
   const [installedApps, setInstalledApps] = useState<InstalledAppsMap>({});
+  const [selfInstalledRecord, setSelfInstalledRecord] =
+    useState<InstalledAppRecord>(getBundledSelfAppRecord);
   const [activeFilter, setActiveFilter] = useState<AppFilterTab>('all');
   const [installPermissionGranted, setInstallPermissionGranted] = useState<
     boolean | null
@@ -94,6 +101,7 @@ export function DashboardScreen() {
   });
   const [installProgress, setInstallProgress] =
     useState<AppInstallProgress | null>(null);
+  const [selfUpdateError, setSelfUpdateError] = useState<string | null>(null);
   const [selectedDetailApp, setSelectedDetailApp] =
     useState<RegistryApp | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
@@ -110,7 +118,10 @@ export function DashboardScreen() {
     startedAt: number;
   } | null>(null);
   const appsRef = useRef<RegistryApp[]>(apps);
+  const selfAppEntryRef = useRef<RegistryApp | null>(selfAppEntry);
   const installedAppsRef = useRef<InstalledAppsMap>(installedApps);
+  const selfInstalledRecordRef =
+    useRef<InstalledAppRecord>(selfInstalledRecord);
   const preferencesRef = useRef<ArtDockPreferences>(preferences);
   const isSyncingRef = useRef(false);
   const installedCheckSeqRef = useRef(0);
@@ -121,8 +132,16 @@ export function DashboardScreen() {
   }, [apps]);
 
   useEffect(() => {
+    selfAppEntryRef.current = selfAppEntry;
+  }, [selfAppEntry]);
+
+  useEffect(() => {
     installedAppsRef.current = installedApps;
   }, [installedApps]);
+
+  useEffect(() => {
+    selfInstalledRecordRef.current = selfInstalledRecord;
+  }, [selfInstalledRecord]);
 
   useEffect(() => {
     preferencesRef.current = preferences;
@@ -170,13 +189,25 @@ export function DashboardScreen() {
     [],
   );
 
-  const refreshInstalledApps = useCallback(async (targetApps: RegistryApp[]) => {
-    const seq = ++installedCheckSeqRef.current;
-    const nextMap = await fetchInstalledAppsMap(targetApps);
-    if (seq === installedCheckSeqRef.current) {
-      setInstalledApps(nextMap);
-    }
-  }, []);
+  const refreshInstalledApps = useCallback(
+    async (
+      targetApps: RegistryApp[],
+      targetSelfApp: RegistryApp | null = selfAppEntryRef.current,
+    ) => {
+      const seq = ++installedCheckSeqRef.current;
+      const [nextMap, nextSelfRecord] = await Promise.all([
+        fetchInstalledAppsMap(targetApps),
+        fetchSelfInstalledRecord(targetSelfApp?.id ?? ARTDOCK_PACKAGE_ID),
+      ]);
+      if (seq === installedCheckSeqRef.current) {
+        setInstalledApps(nextMap);
+        installedAppsRef.current = nextMap;
+        setSelfInstalledRecord(nextSelfRecord);
+        selfInstalledRecordRef.current = nextSelfRecord;
+      }
+    },
+    [],
+  );
 
   const refreshInstallPermission = useCallback(async () => {
     const granted = await canRequestPackageInstalls();
@@ -204,10 +235,15 @@ export function DashboardScreen() {
     }
 
     if (latestRecord) {
-      setInstalledApps((prev) => ({
-        ...prev,
-        [session.app.id]: latestRecord,
-      }));
+      if (isSelfArtDockApp(session.app.id)) {
+        setSelfInstalledRecord(latestRecord);
+        selfInstalledRecordRef.current = latestRecord;
+      } else {
+        setInstalledApps((prev) => ({
+          ...prev,
+          [session.app.id]: latestRecord,
+        }));
+      }
 
       const targetBuild = Number(session.app.buildNumber);
       const reachedTargetBuild =
@@ -262,8 +298,11 @@ export function DashboardScreen() {
 
       try {
         const result = await syncRegistryManifest();
-        setApps(result.registry.apps);
-        await refreshInstalledApps(result.registry.apps);
+        setApps(result.catalogApps);
+        appsRef.current = result.catalogApps;
+        setSelfAppEntry(result.selfAppEntry);
+        selfAppEntryRef.current = result.selfAppEntry;
+        await refreshInstalledApps(result.catalogApps, result.selfAppEntry);
 
         setSyncState({
           status: result.status,
@@ -300,8 +339,11 @@ export function DashboardScreen() {
       setPreferences(loadedPrefs);
       preferencesRef.current = loadedPrefs;
 
-      setApps(initial.registry.apps);
-      void refreshInstalledApps(initial.registry.apps);
+      setApps(initial.catalogApps);
+      appsRef.current = initial.catalogApps;
+      setSelfAppEntry(initial.selfAppEntry);
+      selfAppEntryRef.current = initial.selfAppEntry;
+      void refreshInstalledApps(initial.catalogApps, initial.selfAppEntry);
       void refreshInstallPermission();
 
       setSyncState({
@@ -355,6 +397,17 @@ export function DashboardScreen() {
     refreshInstalledApps,
     runSync,
   ]);
+
+  const hasSelfUpdate = useMemo(
+    () => hasSelfAppUpdate(selfAppEntry, selfInstalledRecord),
+    [selfAppEntry, selfInstalledRecord],
+  );
+
+  useEffect(() => {
+    if (!hasSelfUpdate) {
+      setSelfUpdateError(null);
+    }
+  }, [hasSelfUpdate]);
 
   const filterCounts = useMemo(() => {
     let installed = 0;
@@ -435,7 +488,14 @@ export function DashboardScreen() {
         return;
       }
 
-      const previousRecord = installedAppsRef.current[app.id] ?? null;
+      const isSelfUpdate = isSelfArtDockApp(app.id);
+      const previousRecord = isSelfUpdate
+        ? selfInstalledRecordRef.current
+        : (installedAppsRef.current[app.id] ?? null);
+
+      if (isSelfUpdate) {
+        setSelfUpdateError(null);
+      }
 
       setInstallProgress({
         appId: app.id,
@@ -466,11 +526,15 @@ export function DashboardScreen() {
         if (postInstallSessionRef.current?.app.id === app.id) {
           postInstallSessionRef.current.startedAt = Date.now();
         }
-        await refreshInstalledApps(appsRef.current);
+        await refreshInstalledApps(appsRef.current, selfAppEntryRef.current);
         await pollPendingInstallOnce();
       } catch (error) {
         stopPostInstallPolling();
         if (error instanceof ApkInstallError && error.code === 'PERMISSION_DENIED') {
+          if (isSelfUpdate) {
+            setSelfUpdateError(error.message);
+            void refreshInstallPermission();
+          }
           showFeedback(error.message, 'warning', {
             actionLabel: 'Izinkan',
             onPressAction: () => {
@@ -482,6 +546,9 @@ export function DashboardScreen() {
             error instanceof Error
               ? error.message
               : `Gagal memasang ${app.name}.`;
+          if (isSelfUpdate) {
+            setSelfUpdateError(message);
+          }
           showFeedback(message, 'warning');
         }
       } finally {
@@ -491,11 +558,19 @@ export function DashboardScreen() {
     [
       nativeBridgeAvailable,
       pollPendingInstallOnce,
+      refreshInstallPermission,
       refreshInstalledApps,
       showFeedback,
       startPostInstallPolling,
       stopPostInstallPolling,
     ],
+  );
+
+  const handlePressSelfUpdate = useCallback(
+    (app: RegistryApp) => {
+      void handleAppAction(app, 'update');
+    },
+    [handleAppAction],
   );
 
   const handleOpenRepo = useCallback(
@@ -536,6 +611,14 @@ export function DashboardScreen() {
     installProgress.appId === selectedDetailApp.id
       ? installProgress
       : null;
+
+  const selfInstallProgress =
+    installProgress && isSelfArtDockApp(installProgress.appId)
+      ? installProgress
+      : null;
+
+  const isAnotherInstallBusy =
+    installProgress !== null && !isSelfArtDockApp(installProgress.appId);
 
   const emptyStateCopy =
     activeFilter === 'updates'
@@ -582,6 +665,7 @@ export function DashboardScreen() {
             syncState={syncState}
             activeFilter={activeFilter}
             counts={filterCounts}
+            hasSelfUpdate={hasSelfUpdate}
             onSelectFilter={handleSelectFilter}
             onPressRefresh={() => {
               void runSync(true);
@@ -659,7 +743,17 @@ export function DashboardScreen() {
         visible={isSettingsOpen}
         preferences={preferences}
         installPermissionGranted={installPermissionGranted}
-        onClose={() => setIsSettingsOpen(false)}
+        selfAppEntry={selfAppEntry}
+        selfInstalledRecord={selfInstalledRecord}
+        hasSelfUpdate={hasSelfUpdate}
+        selfInstallProgress={selfInstallProgress}
+        isAnotherInstallBusy={isAnotherInstallBusy}
+        selfUpdateError={selfUpdateError}
+        onPressSelfUpdate={handlePressSelfUpdate}
+        onClose={() => {
+          setIsSettingsOpen(false);
+          setSelfUpdateError(null);
+        }}
         onToggleAutoCheckUpdates={handleToggleAutoCheckUpdates}
         onRefreshInstallPermission={refreshInstallPermission}
         onApkCacheCleared={handleApkCacheCleared}
