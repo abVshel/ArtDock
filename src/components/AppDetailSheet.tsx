@@ -197,7 +197,7 @@ export function AppDetailSheet({
             <View style={styles.header}>
               <View style={styles.heroGroup}>
                 <View style={styles.iconBox}>
-                  {iconLoadFailed ? (
+                  {iconLoadFailed || !activeApp.iconUrl.trim() ? (
                     <Text style={styles.iconFallback}>
                       {activeApp.name.trim().charAt(0).toUpperCase() || '?'}
                     </Text>

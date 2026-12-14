@@ -169,6 +169,20 @@ export function StationHeader({
         </View>
       </View>
 
+      {(syncState.status === 'offline' || syncState.status === 'error') &&
+      syncState.errorMessage ? (
+        <View style={styles.diagnosticBanner}>
+          <Ionicons
+            name="cloud-offline-outline"
+            size={15}
+            color={COLORS.warningText}
+          />
+          <Text style={styles.diagnosticText} numberOfLines={2}>
+            {syncState.errorMessage}
+          </Text>
+        </View>
+      ) : null}
+
       <View
         style={styles.segmentedContainer}
         onLayout={handleSegmentedLayout}
@@ -300,6 +314,24 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: {
     opacity: 0.7,
+  },
+  diagnosticBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.warningSoft,
+    borderWidth: 1,
+    borderColor: COLORS.warningBorder,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  diagnosticText: {
+    color: COLORS.warningText,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    flex: 1,
   },
   segmentedContainer: {
     position: 'relative',

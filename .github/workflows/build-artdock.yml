@@ -104,7 +104,10 @@ jobs:
             expo.icon ||
             (android.adaptiveIcon && android.adaptiveIcon.foregroundImage) ||
             'assets/images/icon.png';
-          const iconPath = String(rawIconPath).replace(/^\.\//, '');
+          const normalizedIconPath = String(rawIconPath).replace(/^\.\//, '');
+          const iconPath = fs.existsSync(normalizedIconPath)
+            ? normalizedIconPath
+            : 'assets/images/icon.png';
 
           let tag;
           if (process.env.GITHUB_REF_TYPE === 'tag') {
@@ -148,13 +151,26 @@ jobs:
             return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
           }
 
+          function isTechnicalNoise(cleanedSubject) {
+            return (
+              !cleanedSubject ||
+              /^v?\d+\.\d+\.\d+(-[^\s]+)?$/i.test(cleanedSubject) ||
+              /\bbump(?:\s+\w+){0,2}\s+version\b/i.test(cleanedSubject) ||
+              /\bversion\s+bump\b/i.test(cleanedSubject) ||
+              /\bupdate\s+(?:github\s+)?workflows?\b/i.test(cleanedSubject) ||
+              /\bmerge\s+(?:branch|pull\s+request)\b/i.test(cleanedSubject) ||
+              /\.github\/workflows\b/i.test(cleanedSubject) ||
+              /^update\s+artdock-registry(?:\.json)?\b/i.test(cleanedSubject)
+            );
+          }
+
           let whatsNew = [];
           const manualWhatsNew = (process.env.INPUT_WHATS_NEW || '').trim();
           if (manualWhatsNew) {
             whatsNew = manualWhatsNew
               .split(/\r?\n|;/)
               .map((line) => line.replace(/^[•\-*\s]+/, '').trim())
-              .filter(Boolean)
+              .filter((line) => !isTechnicalNoise(line))
               .slice(0, 4);
           } else {
             const featFixSubjects = commitSubjects.filter((subject) =>
@@ -164,11 +180,7 @@ jobs:
               featFixSubjects.length > 0 ? featFixSubjects : commitSubjects;
             for (const subject of sourceSubjects) {
               const cleaned = cleanSubject(subject);
-              if (
-                cleaned &&
-                !/^v?\d+\.\d+\.\d+(-[^\s]+)?$/i.test(cleaned) &&
-                !whatsNew.includes(cleaned)
-              ) {
+              if (!isTechnicalNoise(cleaned) && !whatsNew.includes(cleaned)) {
                 whatsNew.push(cleaned);
               }
               if (whatsNew.length >= 4) break;
@@ -176,7 +188,7 @@ jobs:
           }
 
           if (whatsNew.length === 0) {
-            whatsNew = [`Pembaruan dan penyempurnaan ArtDock ${tag}.`];
+            whatsNew = [`Pembaruan stabilitas dan peningkatan performa aplikasi ${appName} ${version}.`];
           }
 
           const changelog =
@@ -256,7 +268,8 @@ jobs:
             description: process.env.APP_DESCRIPTION,
             version: process.env.APP_VERSION,
             buildNumber: Number(process.env.APP_BUILD_NUMBER),
-            status: 'production',
+            // Use "stable" so both ArtDock v1.0.2 and newer builds parse cleanly.
+            status: 'stable',
             repoUrl: 'https://github.com/abVshel/ArtDock',
             apkUrl: `https://github.com/abVshel/ArtDock/releases/download/${process.env.RELEASE_TAG}/artdock.apk`,
             iconUrl: `https://raw.githubusercontent.com/abVshel/ArtDock/main/${process.env.APP_ICON_PATH}`,
@@ -264,6 +277,16 @@ jobs:
             changelog,
             updatedAt: nowIso,
           };
+
+          const requiredStrings = ['id', 'name', 'version', 'status', 'apkUrl', 'iconUrl', 'updatedAt'];
+          for (const key of requiredStrings) {
+            if (typeof updatedEntry[key] !== 'string' || updatedEntry[key].trim().length === 0) {
+              throw new Error(`Field wajib ${key} kosong pada entri registry ArtDock`);
+            }
+          }
+          if (!Number.isInteger(updatedEntry.buildNumber) || updatedEntry.buildNumber <= 0) {
+            throw new Error(`buildNumber tidak valid: ${updatedEntry.buildNumber}`);
+          }
 
           const existingIndex = registry.apps.findIndex(
             (item) => item && item.id === process.env.APP_PACKAGE,
@@ -275,7 +298,9 @@ jobs:
           }
 
           registry.lastUpdated = nowIso;
-          fs.writeFileSync(registryPath, JSON.stringify(registry, null, 2) + '\n', 'utf8');
+          const serialized = JSON.stringify(registry, null, 2) + '\n';
+          JSON.parse(serialized);
+          fs.writeFileSync(registryPath, serialized, 'utf8');
           EOF
 
           cd _artdock-registry

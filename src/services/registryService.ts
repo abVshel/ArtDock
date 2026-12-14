@@ -73,38 +73,90 @@ function parseValidBuildNumber(value: unknown): number | null {
   return null;
 }
 
-function isValidRegistryApp(entry: unknown): entry is RegistryApp {
-  if (!entry || typeof entry !== 'object') {
-    return false;
+function normalizeAppStatus(rawStatus: unknown, appId: string): AppStatus {
+  if (
+    typeof rawStatus === 'string' &&
+    VALID_APP_STATUSES.has(rawStatus as AppStatus)
+  ) {
+    return rawStatus as AppStatus;
   }
-  const app = entry as Record<string, unknown>;
-  const buildNumber = parseValidBuildNumber(app.buildNumber);
-  const validWhatsNew =
-    app.whatsNew === undefined ||
-    typeof app.whatsNew === 'string' ||
-    (Array.isArray(app.whatsNew) &&
-      app.whatsNew.every((item) => typeof item === 'string'));
 
-  return (
-    typeof app.id === 'string' &&
-    app.id.trim().length > 0 &&
-    typeof app.name === 'string' &&
-    typeof app.description === 'string' &&
-    typeof app.version === 'string' &&
-    buildNumber !== null &&
-    typeof app.status === 'string' &&
-    VALID_APP_STATUSES.has(app.status as AppStatus) &&
-    typeof app.repoUrl === 'string' &&
-    typeof app.apkUrl === 'string' &&
-    typeof app.iconUrl === 'string' &&
-    validWhatsNew &&
-    typeof app.changelog === 'string' &&
-    typeof app.updatedAt === 'string'
+  console.warn(
+    `[ArtDock] Status tidak dikenal "${String(rawStatus)}" pada "${appId}", menggunakan fallback "stable".`,
   );
+  return 'stable';
+}
+
+function sanitizeWhatsNew(raw: unknown): string[] | string | undefined {
+  if (typeof raw === 'string') {
+    return raw;
+  }
+  if (Array.isArray(raw)) {
+    const items = raw.filter((item): item is string => typeof item === 'string');
+    return items.length > 0 ? items : undefined;
+  }
+  return undefined;
 }
 
 /**
- * Validates that a parsed JSON payload adheres to the `ArtDockRegistry` schema.
+ * Validates and normalizes a single registry entry, returning `null` when
+ * essential fields are missing so one bad entry does not break other apps.
+ */
+function sanitizeRegistryApp(entry: unknown, index: number): RegistryApp | null {
+  if (!entry || typeof entry !== 'object') {
+    console.warn(`[ArtDock] Melewati entri registry bukan objek pada indeks ${index}.`);
+    return null;
+  }
+
+  const app = entry as Record<string, unknown>;
+  const id = typeof app.id === 'string' ? app.id.trim() : '';
+  const name = typeof app.name === 'string' ? app.name.trim() : '';
+  const version = typeof app.version === 'string' ? app.version.trim() : '';
+  const apkUrl = typeof app.apkUrl === 'string' ? app.apkUrl.trim() : '';
+  const buildNumber = parseValidBuildNumber(app.buildNumber);
+
+  if (!id || !name || !version || !apkUrl || buildNumber === null) {
+    console.warn(
+      `[ArtDock] Melewati entri registry tidak lengkap pada indeks ${index} (${id || 'tanpa-id'}).`,
+    );
+    return null;
+  }
+
+  const description =
+    typeof app.description === 'string' && app.description.trim().length > 0
+      ? app.description.trim()
+      : 'Aplikasi Android tersedia melalui ArtDock Station.';
+  const iconUrl = typeof app.iconUrl === 'string' ? app.iconUrl.trim() : '';
+  const repoUrl =
+    typeof app.repoUrl === 'string' && app.repoUrl.trim().length > 0
+      ? app.repoUrl.trim()
+      : 'https://github.com/abVshel';
+  const changelog = typeof app.changelog === 'string' ? app.changelog : '';
+  const whatsNew = sanitizeWhatsNew(app.whatsNew);
+  const updatedAt =
+    typeof app.updatedAt === 'string' && app.updatedAt.trim().length > 0
+      ? app.updatedAt.trim()
+      : new Date().toISOString();
+
+  return {
+    id,
+    name,
+    description,
+    version,
+    buildNumber,
+    status: normalizeAppStatus(app.status, id),
+    repoUrl,
+    apkUrl,
+    iconUrl,
+    whatsNew,
+    changelog,
+    updatedAt,
+  };
+}
+
+/**
+ * Validates that a parsed JSON payload contains a valid `ArtDockRegistry`
+ * root shape (`apps` array with at least one valid entry when non-empty).
  */
 export function isValidArtDockRegistry(data: unknown): data is ArtDockRegistry {
   if (!data || typeof data !== 'object') {
@@ -114,29 +166,60 @@ export function isValidArtDockRegistry(data: unknown): data is ArtDockRegistry {
   if (!Array.isArray(candidate.apps)) {
     return false;
   }
-  return candidate.apps.every(isValidRegistryApp);
+  if (candidate.apps.length === 0) {
+    return true;
+  }
+  return candidate.apps.some((item, idx) => sanitizeRegistryApp(item, idx) !== null);
 }
 
-function normalizeRegistryPayload(raw: ArtDockRegistry): ArtDockRegistry {
+function parseAndNormalizeRegistry(raw: unknown): ArtDockRegistry {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Gagal parse JSON: root manifest bukan objek.');
+  }
+
+  const candidate = raw as Record<string, unknown>;
+  if (!Array.isArray(candidate.apps)) {
+    throw new Error('Gagal parse JSON: properti "apps" bukan array.');
+  }
+
+  const validApps: RegistryApp[] = [];
+  for (let i = 0; i < candidate.apps.length; i += 1) {
+    const sanitized = sanitizeRegistryApp(candidate.apps[i], i);
+    if (sanitized) {
+      validApps.push(sanitized);
+    }
+  }
+
+  if (candidate.apps.length > 0 && validApps.length === 0) {
+    throw new Error('Tidak ada entri aplikasi valid di dalam manifest.');
+  }
+
+  const registryName =
+    typeof candidate.registryName === 'string' && candidate.registryName.trim()
+      ? candidate.registryName.trim()
+      : typeof candidate.stationName === 'string' && candidate.stationName.trim()
+        ? candidate.stationName.trim()
+        : 'ArtDock Station Registry';
+
+  const sourceRepo =
+    typeof candidate.sourceRepo === 'string' && candidate.sourceRepo.trim()
+      ? candidate.sourceRepo.trim()
+      : 'abVshel/artdock-registry';
+
+  const lastUpdated =
+    typeof candidate.lastUpdated === 'string' && candidate.lastUpdated.trim()
+      ? candidate.lastUpdated.trim()
+      : typeof candidate.updatedAt === 'string' && candidate.updatedAt.trim()
+        ? candidate.updatedAt.trim()
+        : new Date().toISOString();
+
   return {
     schemaVersion:
-      typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 1,
-    registryName:
-      typeof raw.registryName === 'string' && raw.registryName.trim()
-        ? raw.registryName
-        : 'ArtDock Station Registry',
-    sourceRepo:
-      typeof raw.sourceRepo === 'string' && raw.sourceRepo.trim()
-        ? raw.sourceRepo
-        : 'abVshel/artdock-registry',
-    lastUpdated:
-      typeof raw.lastUpdated === 'string' && raw.lastUpdated.trim()
-        ? raw.lastUpdated
-        : new Date().toISOString(),
-    apps: raw.apps.map((app) => ({
-      ...app,
-      buildNumber: parseValidBuildNumber(app.buildNumber) ?? 1,
-    })),
+      typeof candidate.schemaVersion === 'number' ? candidate.schemaVersion : 1,
+    registryName,
+    sourceRepo,
+    lastUpdated,
+    apps: validApps,
   };
 }
 
@@ -233,10 +316,32 @@ export async function loadInitialRegistry(): Promise<RegistrySyncResult> {
   };
 }
 
+function classifySyncError(error: unknown): string {
+  if (error instanceof SyntaxError) {
+    return 'Gagal parse JSON dari server registry.';
+  }
+  if (error instanceof Error) {
+    if (error.name === 'AbortError') {
+      return 'Koneksi ke GitHub habis waktu (timeout).';
+    }
+    const lower = error.message.toLowerCase();
+    if (
+      lower.includes('network request failed') ||
+      lower.includes('failed to fetch') ||
+      lower.includes('enotfound') ||
+      lower.includes('network')
+    ) {
+      return 'Gagal jaringan: tidak dapat menjangkau GitHub.';
+    }
+    return error.message;
+  }
+  return 'Tidak dapat terhubung ke server registry.';
+}
+
 /**
- * Fetches `artdock-registry.json` from the fixed internal `REGISTRY_URL` with
- * a cache-busting timestamp, persists successful responses locally, and falls
- * back to cached or emergency mock data when offline.
+ * Fetches `artdock-registry.json` from `REGISTRY_URL` with an anti-cache
+ * timestamp, filters valid entries resiliently, saves successful responses to
+ * local cache, and classifies errors cleanly for offline diagnostics.
  */
 export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
   const controller = new AbortController();
@@ -254,15 +359,17 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+      throw new Error(`Server registry mengembalikan HTTP ${response.status}.`);
     }
 
-    const parsedJson: unknown = await response.json();
-    if (!isValidArtDockRegistry(parsedJson)) {
-      throw new Error('Format daftar aplikasi tidak valid.');
+    let parsedJson: unknown;
+    try {
+      parsedJson = await response.json();
+    } catch {
+      throw new SyntaxError('Respons bukan JSON yang valid.');
     }
 
-    const normalizedRegistry = normalizeRegistryPayload(parsedJson);
+    const normalizedRegistry = parseAndNormalizeRegistry(parsedJson);
     const syncedAt = new Date().toISOString();
 
     await saveCachedRegistry({
@@ -277,12 +384,7 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
       noticeMessage: 'Daftar aplikasi berhasil diperbarui.',
     };
   } catch (error) {
-    const reason =
-      error instanceof Error && error.name === 'AbortError'
-        ? 'Koneksi habis waktu.'
-        : error instanceof Error
-          ? error.message
-          : 'Tidak dapat terhubung ke server.';
+    const reason = classifySyncError(error);
 
     const cached = await loadCachedRegistry();
     if (cached) {
@@ -291,7 +393,7 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
         status: 'offline',
         lastSyncedAt: cached.cachedAt,
         errorMessage: reason,
-        noticeMessage: 'Sedang offline. Menampilkan daftar tersimpan.',
+        noticeMessage: `Offline (${reason})`,
       };
     }
 
@@ -300,7 +402,7 @@ export async function syncRegistryManifest(): Promise<RegistrySyncResult> {
       status: 'offline',
       lastSyncedAt: MOCK_REGISTRY.lastUpdated,
       errorMessage: reason,
-      noticeMessage: 'Tidak dapat memuat pembaruan. Menampilkan data lokal.',
+      noticeMessage: `Offline (${reason})`,
     };
   } finally {
     clearTimeout(timeoutId);

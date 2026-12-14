@@ -59,6 +59,7 @@ export function AppCard({
   onPressAction,
 }: AppCardProps) {
   const [iconLoadFailed, setIconLoadFailed] = useState(false);
+  const showFallbackIcon = iconLoadFailed || !app.iconUrl.trim();
   const actionTheme = ACTION_BUTTON_THEMES[action];
   const initialLetter = app.name.trim().charAt(0).toUpperCase() || '?';
   const fallbackPalette = getFallbackPalette(app.id);
@@ -93,13 +94,13 @@ export function AppCard({
         <View
           style={[
             styles.iconContainer,
-            iconLoadFailed && {
+            showFallbackIcon && {
               backgroundColor: fallbackPalette.bg,
               borderColor: fallbackPalette.border,
             },
           ]}
         >
-          {iconLoadFailed ? (
+          {showFallbackIcon ? (
             <Text
               style={[
                 styles.iconFallbackText,
