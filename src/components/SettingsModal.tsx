@@ -190,31 +190,30 @@ export function SettingsModal({
                 )}
               </View>
 
-              <Text style={styles.sectionHint}>
-                {isPermissionActive
-                  ? 'Perangkat siap memasang dan memperbarui aplikasi secara langsung dari ArtDock.'
-                  : 'Izinkan ArtDock memasang aplikasi dari sumber ini agar proses instalasi berjalan lancar.'}
-              </Text>
-
               {!isPermissionActive ? (
-                <Pressable
-                  onPress={handleOpenPermissionSettings}
-                  accessibilityRole="button"
-                  accessibilityLabel="Aktifkan Izin Instalasi"
-                  style={({ pressed }) => [
-                    styles.activatePermissionButton,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <Ionicons
-                    name="shield-checkmark-outline"
-                    size={16}
-                    color={COLORS.accentText}
-                  />
-                  <Text style={styles.activatePermissionText}>
-                    Aktifkan Izin Instalasi
+                <>
+                  <Text style={styles.sectionHint}>
+                    Aktifkan izin instalasi agar pembaruan dapat dipasang langsung.
                   </Text>
-                </Pressable>
+                  <Pressable
+                    onPress={handleOpenPermissionSettings}
+                    accessibilityRole="button"
+                    accessibilityLabel="Aktifkan Izin Instalasi"
+                    style={({ pressed }) => [
+                      styles.activatePermissionButton,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <Ionicons
+                      name="shield-checkmark-outline"
+                      size={16}
+                      color={COLORS.accentText}
+                    />
+                    <Text style={styles.activatePermissionText}>
+                      Aktifkan Izin Instalasi
+                    </Text>
+                  </Pressable>
+                </>
               ) : null}
 
               {permissionNotice ? (
@@ -229,10 +228,10 @@ export function SettingsModal({
               <View style={styles.preferenceRow}>
                 <View style={styles.preferenceTextBlock}>
                   <Text style={styles.preferenceLabel}>
-                    Periksa pembaruan otomatis saat dibuka
+                    Pembaruan otomatis
                   </Text>
                   <Text style={styles.preferenceSublabel}>
-                    Menyegarkan daftar aplikasi dan status versi secara otomatis.
+                    Periksa versi baru saat aplikasi dibuka.
                   </Text>
                 </View>
 
@@ -260,8 +259,8 @@ export function SettingsModal({
                   <Text style={styles.preferenceLabel}>Cache Unduhan APK</Text>
                   <Text style={styles.preferenceSublabel}>
                     {cacheStats.fileCount > 0
-                      ? `${cacheStats.fileCount} file sementara tersimpan (${formatBytes(cacheStats.totalBytes)})`
-                      : 'Tidak ada file installer sementara tersimpan'}
+                      ? `${cacheStats.fileCount} file tersimpan`
+                      : 'Tidak ada file tersimpan'}
                   </Text>
                 </View>
                 <View style={styles.cacheSizePill}>
@@ -332,7 +331,7 @@ export function SettingsModal({
               <View style={styles.divider} />
 
               <View style={styles.aboutMetaRow}>
-                <Text style={styles.aboutMetaLabel}>Package ID</Text>
+                <Text style={styles.aboutMetaLabel}>Paket</Text>
                 <Text style={styles.aboutMetaValue}>{packageName}</Text>
               </View>
             </View>

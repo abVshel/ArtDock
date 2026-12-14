@@ -511,17 +511,6 @@ export function extractWhatsNewItems(app: RegistryApp): string[] {
 }
 
 /**
- * Produces a clean single-line summary from multi-line release notes.
- */
-export function summarizeChangelogLine(changelog: string): string {
-  const firstLine = changelog
-    .split(/\r?\n/)
-    .map((line) => cleanFeatureLine(line))
-    .find((line) => line.length > 0);
-  return firstLine || 'Pembaruan aplikasi tersedia.';
-}
-
-/**
  * Formats an ISO-8601 date string into a readable short label (e.g. `14 Des 2026`).
  */
 export function formatIsoDate(isoDate: string): string {
@@ -537,8 +526,8 @@ export function formatIsoDate(isoDate: string): string {
 }
 
 /**
- * Formats a sync timestamp into a consumer-friendly relative/clock label
- * such as `"Baru saja"`, `"5 mnt lalu"`, or `"18:52"`.
+ * Formats a sync timestamp into a concise relative/clock label
+ * such as `"Baru saja"`, `"5m lalu"`, or `"18:52"`.
  */
 export function formatRelativeSyncTime(isoDate: string | null): string {
   if (!isoDate) {
@@ -556,7 +545,11 @@ export function formatRelativeSyncTime(isoDate: string | null): string {
   }
   const diffMinutes = Math.floor(diffSeconds / 60);
   if (diffMinutes < 60) {
-    return `${diffMinutes} mnt lalu`;
+    return `${diffMinutes}m lalu`;
+  }
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) {
+    return `${diffHours}j lalu`;
   }
 
   const hours = String(parsed.getHours()).padStart(2, '0');

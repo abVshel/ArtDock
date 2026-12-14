@@ -43,8 +43,8 @@ interface AppDetailSheetProps {
 }
 
 /**
- * Smoothly animated bottom sheet displaying "Apa Yang Baru?", full description,
- * technical release notes, version comparison metadata, and action buttons.
+ * Smoothly animated bottom sheet displaying "Apa Yang Baru?", concise app
+ * description, version metadata, GitHub link, and primary action button.
  */
 export function AppDetailSheet({
   app,
@@ -215,16 +215,10 @@ export function AppDetailSheet({
                     <Text style={styles.title} numberOfLines={1}>
                       {activeApp.name}
                     </Text>
-                    <StatusBadge status={activeApp.status} />
+                    {activeApp.status === 'beta' ? (
+                      <StatusBadge status="beta" />
+                    ) : null}
                   </View>
-                  <Text style={styles.versionSubtitle}>
-                    Tersedia: v{activeApp.version} (build {activeApp.buildNumber})
-                    {installedRecord
-                      ? ` • Terpasang: v${installedRecord.versionName} (build ${
-                          installedRecord.installedVersionCode ?? '-'
-                        })`
-                      : ''}
-                  </Text>
                 </View>
               </View>
 
@@ -273,25 +267,15 @@ export function AppDetailSheet({
                 </Text>
               </View>
 
-              {/* 3. CATATAN RILIS */}
-              <View style={styles.block}>
-                <Text style={styles.sectionLabel}>CATATAN RILIS</Text>
-                <View style={styles.changelogSurface}>
-                  <Text style={styles.changelogBody}>
-                    {activeApp.changelog}
-                  </Text>
-                </View>
-              </View>
-
-              {/* 4. METADATA VERSI */}
+              {/* 3. METADATA VERSI */}
               <View style={styles.metaCard}>
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Terpasang</Text>
                   <Text style={styles.metaValueMono}>
                     {installedRecord
-                      ? `v${installedRecord.versionName} (build ${
+                      ? `v${installedRecord.versionName} • Build ${
                           installedRecord.installedVersionCode ?? '-'
-                        })`
+                        }`
                       : 'Belum terpasang'}
                   </Text>
                 </View>
@@ -299,7 +283,7 @@ export function AppDetailSheet({
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Tersedia</Text>
                   <Text style={styles.metaValueMono}>
-                    v{activeApp.version} (build {activeApp.buildNumber})
+                    v{activeApp.version} • Build {activeApp.buildNumber}
                   </Text>
                 </View>
                 <View style={styles.metaDivider} />
@@ -311,7 +295,7 @@ export function AppDetailSheet({
                 </View>
                 <View style={styles.metaDivider} />
                 <View style={styles.metaRow}>
-                  <Text style={styles.metaLabel}>Package ID</Text>
+                  <Text style={styles.metaLabel}>Paket</Text>
                   <Text style={styles.metaValueMono}>{activeApp.id}</Text>
                 </View>
               </View>
@@ -398,7 +382,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.borderStrong,
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.md,
-    maxHeight: '86%',
+    maxHeight: '84%',
     gap: SPACING.md,
   },
   handleBar: {
@@ -410,7 +394,7 @@ const styles = StyleSheet.create({
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: SPACING.md,
   },
@@ -421,9 +405,9 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   iconBox: {
-    width: 56,
-    height: 56,
-    borderRadius: 16,
+    width: 52,
+    height: 52,
+    borderRadius: 15,
     backgroundColor: COLORS.cardElevated,
     borderWidth: 1,
     borderColor: COLORS.borderStrong,
@@ -438,12 +422,12 @@ const styles = StyleSheet.create({
   },
   iconFallback: {
     color: COLORS.accent,
-    fontSize: 23,
+    fontSize: 22,
     fontWeight: '700',
   },
   heroInfo: {
     flex: 1,
-    gap: 5,
+    justifyContent: 'center',
   },
   titleRow: {
     flexDirection: 'row',
@@ -455,10 +439,7 @@ const styles = StyleSheet.create({
     color: COLORS.textPrimary,
     fontSize: 19,
     fontWeight: '700',
-  },
-  versionSubtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
+    flexShrink: 1,
   },
   closeIconButton: {
     width: 34,
@@ -471,7 +452,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   scrollContent: {
-    gap: SPACING.lg,
+    gap: SPACING.md,
     paddingBottom: SPACING.xs,
   },
   block: {
@@ -523,19 +504,7 @@ const styles = StyleSheet.create({
   },
   descriptionText: {
     color: COLORS.textPrimary,
-    fontSize: 14,
-    lineHeight: 21,
-  },
-  changelogSurface: {
-    backgroundColor: COLORS.background,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: SPACING.md,
-  },
-  changelogBody: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
+    fontSize: 13.5,
     lineHeight: 20,
   },
   metaCard: {
@@ -544,13 +513,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: COLORS.border,
     paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm,
+    paddingVertical: SPACING.xs,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 6,
+    paddingVertical: 8,
     gap: SPACING.md,
   },
   metaDivider: {

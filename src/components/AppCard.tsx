@@ -127,6 +127,10 @@ export function AppCard({
               <Text style={styles.versionText}>v{app.version}</Text>
             </View>
           </View>
+
+          <Text style={styles.description} numberOfLines={2}>
+            {app.description}
+          </Text>
         </View>
 
         <Pressable
@@ -220,6 +224,7 @@ const styles = StyleSheet.create({
   infoBlock: {
     flex: 1,
     justifyContent: 'center',
+    gap: 4,
   },
   titleLine: {
     flexDirection: 'row',
@@ -228,9 +233,14 @@ const styles = StyleSheet.create({
   },
   appName: {
     color: COLORS.textPrimary,
-    fontSize: 16.5,
+    fontSize: 16,
     fontWeight: '700',
     flexShrink: 1,
+  },
+  description: {
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    lineHeight: 16.5,
   },
   versionBadge: {
     backgroundColor: COLORS.cardElevated,

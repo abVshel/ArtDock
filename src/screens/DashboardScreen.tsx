@@ -541,20 +541,19 @@ export function DashboardScreen() {
     activeFilter === 'updates'
       ? {
           icon: 'checkmark-done-circle-outline' as const,
-          title: 'Semua Aplikasi Mutakhir',
-          subtitle: 'Tidak ada pembaruan tertunda saat ini.',
+          title: 'Semua Mutakhir',
+          subtitle: 'Semua aplikasi sudah menggunakan versi terbaru.',
         }
       : activeFilter === 'installed'
         ? {
             icon: 'apps-outline' as const,
-            title: 'Belum Ada Aplikasi Terpasang',
-            subtitle:
-              'Pasang aplikasi dari tab Semua untuk mengelolanya di sini.',
+            title: 'Belum Ada Aplikasi',
+            subtitle: 'Aplikasi yang sudah terpasang akan muncul di sini.',
           }
         : {
             icon: 'cloud-offline-outline' as const,
             title: 'Daftar Aplikasi Kosong',
-            subtitle: 'Tarik layar ke bawah atau tekan segarkan untuk memuat ulang.',
+            subtitle: 'Tarik ke bawah untuk memuat ulang daftar.',
           };
 
   return (
