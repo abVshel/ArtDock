@@ -2,7 +2,7 @@
   "expo": {
     "name": "ArtDock",
     "slug": "artdock",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "description": "Personal Android app station untuk memasang, memperbarui, dan mengelola rilisan aplikasi langsung dari GitHub.",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -19,7 +19,7 @@
     },
     "android": {
       "package": "com.artdock.station",
-      "versionCode": 4,
+      "versionCode": 5,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0B0F19"
