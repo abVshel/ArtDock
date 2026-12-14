@@ -29,6 +29,12 @@
     },
     "plugins": [
       "./plugins/withAndroidBridge"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "61266a39-3b45-4fab-84d4-6efe46dc9375"
+      }
+    },
+    "owner": "dwispective"
   }
 }
