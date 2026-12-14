@@ -69,6 +69,12 @@ export const STATUS_THEMES: Record<AppStatus, StatusTheme> = {
     backgroundColor: 'rgba(16, 185, 129, 0.14)',
     borderColor: 'rgba(16, 185, 129, 0.38)',
   },
+  production: {
+    label: 'PRODUCTION',
+    color: '#34D399',
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: 'rgba(16, 185, 129, 0.38)',
+  },
 };
 
 export interface SyncTheme {

@@ -14,6 +14,7 @@ import {
   RADII,
   SPACING,
 } from '../constants/theme';
+import { isSelfArtDockApp } from '../services/registryService';
 import type {
   AppInstallAction,
   AppInstallProgress,
@@ -63,16 +64,23 @@ export function AppCard({
   const fallbackPalette = getFallbackPalette(app.id);
 
   const isBusy = Boolean(installProgress);
+  const isSelfInstalled = isSelfArtDockApp(app.id) && action === 'open';
   const percentage = installProgress
     ? Math.round(installProgress.progress * 100)
     : 0;
-  const buttonDisabled = isBusy || (isAnyBusy && action !== 'open');
+  const buttonDisabled =
+    isBusy || isSelfInstalled || (isAnyBusy && action !== 'open');
 
   const primaryButtonLabel = isBusy
     ? installProgress?.phase === 'downloading'
       ? `Mengunduh ${percentage}%`
       : 'Membuka Installer...'
-    : actionTheme.label;
+    : isSelfInstalled
+      ? 'Terpasang'
+      : actionTheme.label;
+  const primaryIconName = isSelfInstalled
+    ? ('checkmark-circle-outline' as const)
+    : actionTheme.iconName;
 
   return (
     <Pressable
@@ -135,14 +143,15 @@ export function AppCard({
               borderColor: actionTheme.borderColor,
             },
             pressed && !buttonDisabled && styles.buttonPressed,
-            buttonDisabled && styles.actionButtonDisabled,
+            isBusy && styles.actionButtonDisabled,
+            isSelfInstalled && styles.actionButtonSelfInstalled,
           ]}
         >
           {isBusy ? (
             <ActivityIndicator size="small" color={actionTheme.textColor} />
           ) : (
             <Ionicons
-              name={actionTheme.iconName}
+              name={primaryIconName}
               size={15}
               color={actionTheme.textColor}
             />
@@ -250,6 +259,9 @@ const styles = StyleSheet.create({
   },
   actionButtonDisabled: {
     opacity: 0.72,
+  },
+  actionButtonSelfInstalled: {
+    opacity: 0.88,
   },
   actionButtonText: {
     fontSize: 12.5,

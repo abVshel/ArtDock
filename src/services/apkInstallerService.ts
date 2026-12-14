@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform } from 'react-native';
+import appConfig from '../../app.json';
 import type { RegistryApp } from '../types/registry';
 
 export type DownloadProgressHandler = (progress: number) => void;
@@ -191,7 +192,7 @@ export async function clearApkCache(): Promise<ApkCacheCleanupResult> {
  * Opens Android's "Install unknown apps" settings screen for ArtDock.
  */
 export async function openUnknownAppsSettings(
-  packageName = 'com.artdock.station',
+  packageName = appConfig.expo.android.package,
 ): Promise<boolean> {
   if (Platform.OS !== 'android') {
     return false;

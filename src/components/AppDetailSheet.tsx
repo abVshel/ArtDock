@@ -22,6 +22,7 @@ import {
 import {
   extractWhatsNewItems,
   formatIsoDate,
+  isSelfArtDockApp,
 } from '../services/registryService';
 import type {
   AppInstallAction,
@@ -142,6 +143,10 @@ export function AppDetailSheet({
 
   const actionTheme = ACTION_BUTTON_THEMES[action];
   const isBusy = Boolean(installProgress);
+  const isSelfInstalled = Boolean(
+    activeApp && isSelfArtDockApp(activeApp.id) && action === 'open',
+  );
+  const primaryButtonDisabled = isBusy || isSelfInstalled;
   const percentage = installProgress
     ? Math.round(installProgress.progress * 100)
     : 0;
@@ -149,9 +154,14 @@ export function AppDetailSheet({
     ? installProgress?.phase === 'downloading'
       ? `Mengunduh ${percentage}%`
       : 'Membuka Installer...'
-    : action === 'update' && activeApp
-      ? `Update ke v${activeApp.version}`
-      : actionTheme.label;
+    : isSelfInstalled
+      ? 'Terpasang'
+      : action === 'update' && activeApp
+        ? `Update ke v${activeApp.version}`
+        : actionTheme.label;
+  const primaryIconName = isSelfInstalled
+    ? ('checkmark-circle-outline' as const)
+    : actionTheme.iconName;
 
   return (
     <Modal
@@ -327,7 +337,7 @@ export function AppDetailSheet({
 
               <Pressable
                 onPress={() => onPressAction(activeApp, action)}
-                disabled={isBusy}
+                disabled={primaryButtonDisabled}
                 accessibilityRole="button"
                 accessibilityLabel={`${primaryLabel} ${activeApp.name}`}
                 style={({ pressed }) => [
@@ -336,8 +346,9 @@ export function AppDetailSheet({
                     backgroundColor: actionTheme.backgroundColor,
                     borderColor: actionTheme.borderColor,
                   },
-                  pressed && !isBusy && styles.pressed,
+                  pressed && !primaryButtonDisabled && styles.pressed,
                   isBusy && styles.disabled,
+                  isSelfInstalled && styles.selfInstalledDisabled,
                 ]}
               >
                 {isBusy ? (
@@ -347,7 +358,7 @@ export function AppDetailSheet({
                   />
                 ) : (
                   <Ionicons
-                    name={actionTheme.iconName}
+                    name={primaryIconName}
                     size={17}
                     color={actionTheme.textColor}
                   />
@@ -603,5 +614,8 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.72,
+  },
+  selfInstalledDisabled: {
+    opacity: 0.88,
   },
 });

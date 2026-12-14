@@ -32,6 +32,7 @@ import {
 import {
   fetchInstalledAppsMap,
   fetchSingleInstalledAppRecord,
+  isSelfArtDockApp,
   loadInitialRegistry,
   openExternalUrl,
   resolveAppAction,
@@ -419,6 +420,9 @@ export function DashboardScreen() {
   const handleAppAction = useCallback(
     async (app: RegistryApp, action: AppInstallAction) => {
       if (action === 'open') {
+        if (isSelfArtDockApp(app.id)) {
+          return;
+        }
         const launched = await launchApp(app.id);
         if (!launched) {
           showFeedback(

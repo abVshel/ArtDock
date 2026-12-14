@@ -11,7 +11,7 @@ interface StatusBadgeProps {
  * Displays a color-coded release channel badge (`DEVELOPMENT`, `BETA`, or `STABLE`).
  */
 export function StatusBadge({ status }: StatusBadgeProps) {
-  const theme = STATUS_THEMES[status];
+  const theme = STATUS_THEMES[status] ?? STATUS_THEMES.stable;
 
   return (
     <View

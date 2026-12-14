@@ -3,6 +3,7 @@
     "name": "ArtDock",
     "slug": "artdock",
     "version": "1.0.0",
+    "description": "Personal Android app station untuk memasang, memperbarui, dan mengelola rilisan aplikasi langsung dari GitHub.",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "dark",
@@ -18,6 +19,7 @@
     },
     "android": {
       "package": "com.artdock.station",
+      "versionCode": 1,
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0B0F19"
@@ -29,12 +31,6 @@
     },
     "plugins": [
       "./plugins/withAndroidBridge"
-    ],
-    "extra": {
-      "eas": {
-        "projectId": "61266a39-3b45-4fab-84d4-6efe46dc9375"
-      }
-    },
-    "owner": "dwispective"
+    ]
   }
 }

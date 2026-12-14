@@ -1,4 +1,5 @@
 import { Linking } from 'react-native';
+import appConfig from '../../app.json';
 import type {
   AppInstallAction,
   AppStatus,
@@ -31,7 +32,21 @@ const MONTH_NAMES = [
   'Des',
 ] as const;
 
-const VALID_APP_STATUSES = new Set<AppStatus>(['development', 'beta', 'stable']);
+export const ARTDOCK_PACKAGE_ID = appConfig.expo.android.package;
+
+/**
+ * Returns true if `packageId` corresponds to the running ArtDock app itself.
+ */
+export function isSelfArtDockApp(packageId: string): boolean {
+  return packageId.trim() === ARTDOCK_PACKAGE_ID;
+}
+
+const VALID_APP_STATUSES = new Set<AppStatus>([
+  'development',
+  'beta',
+  'stable',
+  'production',
+]);
 const FETCH_TIMEOUT_MS = 12000;
 
 export interface RegistrySyncResult {
@@ -316,47 +331,81 @@ function cleanFeatureLine(rawLine: string): string {
   return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
+const TECHNICAL_NOISE_PATTERNS: RegExp[] = [
+  /^v?\d+\.\d+\.\d+(-[^\s]+)?$/i,
+  /\bbump(?:\s+\w+){0,2}\s+version\b/i,
+  /\bversion\s+bump\b/i,
+  /\bupdate\s+(?:github\s+)?workflows?\b/i,
+  /\bmerge\s+(?:branch|pull\s+request)\b/i,
+  /\.github\/workflows\b/i,
+  /^update\s+artdock-registry(?:\.json)?\b/i,
+  /^initial\s+commit$/i,
+];
+
+function isTechnicalNoiseLine(rawLine: string, cleanedLine: string): boolean {
+  if (!cleanedLine) {
+    return true;
+  }
+
+  const trimmedRaw = rawLine.replace(/^[\s•\-*+]+/, '').trim();
+  if (/^(ci|build|chore\((?:release|deps|ci)\))(?:\([^)]+\))?!?:/i.test(trimmedRaw)) {
+    return true;
+  }
+
+  return TECHNICAL_NOISE_PATTERNS.some((pattern) => pattern.test(cleanedLine));
+}
+
+function collectCleanHighlights(rawLines: string[], maxItems = 5): string[] {
+  const uniqueItems: string[] = [];
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || /^---+$/.test(trimmed)) {
+      continue;
+    }
+
+    const cleaned = cleanFeatureLine(trimmed);
+    if (isTechnicalNoiseLine(trimmed, cleaned)) {
+      continue;
+    }
+
+    if (!uniqueItems.includes(cleaned)) {
+      uniqueItems.push(cleaned);
+    }
+    if (uniqueItems.length >= maxItems) {
+      break;
+    }
+  }
+
+  return uniqueItems;
+}
+
 /**
  * Extracts consumer-friendly "Apa Yang Baru" highlight items from `app.whatsNew`,
- * falling back to cleaned summary bullets parsed from `app.changelog`.
+ * filtering out technical commit/workflow noise and falling back to cleaned
+ * bullets from `app.changelog` or a friendly user-facing release summary.
  */
 export function extractWhatsNewItems(app: RegistryApp): string[] {
-  const rawItems = Array.isArray(app.whatsNew)
+  const rawWhatsNew = Array.isArray(app.whatsNew)
     ? app.whatsNew
     : typeof app.whatsNew === 'string'
       ? app.whatsNew.split(/\r?\n/)
       : [];
 
-  const explicitItems = rawItems
-    .map((line) => cleanFeatureLine(line))
-    .filter((line) => line.length > 0);
-
+  const explicitItems = collectCleanHighlights(rawWhatsNew);
   if (explicitItems.length > 0) {
-    return explicitItems.slice(0, 5);
+    return explicitItems;
   }
 
-  const parsedLines = app.changelog
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !/^---+$/.test(line))
-    .map((line) => cleanFeatureLine(line))
-    .filter(
-      (line) => line.length > 0 && !/^v?\d+\.\d+\.\d+(-[^\s]+)?$/i.test(line),
-    );
-
-  const uniqueItems: string[] = [];
-  for (const item of parsedLines) {
-    if (!uniqueItems.includes(item)) {
-      uniqueItems.push(item);
-    }
-    if (uniqueItems.length >= 5) {
-      break;
-    }
+  const changelogLines = app.changelog.split(/\r?\n/);
+  const parsedItems = collectCleanHighlights(changelogLines);
+  if (parsedItems.length > 0) {
+    return parsedItems;
   }
 
-  return uniqueItems.length > 0
-    ? uniqueItems
-    : ['Pembaruan stabilitas dan peningkatan performa aplikasi.'];
+  return [
+    `Pembaruan stabilitas dan peningkatan performa aplikasi ${app.name} ${app.version}.`,
+  ];
 }
 
 /**

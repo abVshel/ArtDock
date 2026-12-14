@@ -1,7 +1,7 @@
 /**
  * Release channel status for an application listed in `artdock-registry.json`.
  */
-export type AppStatus = 'development' | 'beta' | 'stable';
+export type AppStatus = 'development' | 'beta' | 'stable' | 'production';
 
 /**
  * Schema for a single application entry in `artdock-registry.json`.
