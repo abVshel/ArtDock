@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { RADII, SPACING, STATUS_THEMES } from '../constants/theme';
+import { COLORS, RADII, SPACING, STATUS_THEMES } from '../theme/theme';
 import type { AppStatus } from '../types/registry';
 
 interface StatusBadgeProps {
@@ -8,7 +8,7 @@ interface StatusBadgeProps {
 }
 
 /**
- * Displays a color-coded release channel badge (`DEVELOPMENT`, `BETA`, or `STABLE`).
+ * Displays a crisp monochrome pill badge for release channels such as `BETA`.
  */
 export function StatusBadge({ status }: StatusBadgeProps) {
   const theme = STATUS_THEMES[status] ?? STATUS_THEMES.stable;
@@ -19,7 +19,6 @@ export function StatusBadge({ status }: StatusBadgeProps) {
         styles.badge,
         {
           backgroundColor: theme.backgroundColor,
-          borderColor: theme.borderColor,
         },
       ]}
     >
@@ -36,17 +35,18 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: SPACING.sm,
     paddingVertical: 4,
-    borderRadius: RADII.full,
+    borderRadius: RADII.pill,
     borderWidth: 1,
+    borderColor: COLORS.lightBorder,
   },
   dot: {
-    width: 6,
-    height: 6,
-    borderRadius: RADII.full,
+    width: 5,
+    height: 5,
+    borderRadius: RADII.pill,
   },
   label: {
     fontSize: 10,
     fontWeight: '700',
-    letterSpacing: 0.7,
+    letterSpacing: 0.6,
   },
 });

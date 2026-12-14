@@ -14,21 +14,23 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  ACTION_BUTTON_THEMES,
-  COLORS,
-  RADII,
-  SPACING,
-} from '../constants/theme';
-import {
   extractWhatsNewItems,
   formatIsoDate,
 } from '../services/registryService';
+import {
+  ACTION_BUTTON_META,
+  COLORS,
+  FONTS,
+  RADII,
+  SPACING,
+} from '../theme/theme';
 import type {
   AppInstallAction,
   AppInstallProgress,
   InstalledAppRecord,
   RegistryApp,
 } from '../types/registry';
+import { NeumorphicBox, NeumorphicButton } from './Neumorphic';
 import { StatusBadge } from './StatusBadge';
 
 interface AppDetailSheetProps {
@@ -42,8 +44,8 @@ interface AppDetailSheetProps {
 }
 
 /**
- * Smoothly animated bottom sheet displaying "Apa Yang Baru?", concise app
- * description, version metadata, GitHub link, and primary action button.
+ * Crisp Editorial Monochrome two-tone bottom sheet featuring a seamless
+ * light header (`#F4F5F7`) flowing into a pitch charcoal panel (`#111317`).
  */
 export function AppDetailSheet({
   app,
@@ -140,7 +142,7 @@ export function AppDetailSheet({
     [activeApp],
   );
 
-  const actionTheme = ACTION_BUTTON_THEMES[action];
+  const actionMeta = ACTION_BUTTON_META[action];
   const isBusy = Boolean(installProgress);
   const percentage = installProgress
     ? Math.round(installProgress.progress * 100)
@@ -151,7 +153,7 @@ export function AppDetailSheet({
       : 'Membuka Installer...'
     : action === 'update' && activeApp
       ? `Update ke v${activeApp.version}`
-      : actionTheme.label;
+      : actionMeta.label;
 
   return (
     <Modal
@@ -175,177 +177,190 @@ export function AppDetailSheet({
         {activeApp ? (
           <Animated.View
             style={[
-              styles.sheet,
-              {
-                paddingBottom: Math.max(insets.bottom, SPACING.lg),
-                transform: [{ translateY: sheetTranslateY }],
-              },
+              styles.sheetContainer,
+              { transform: [{ translateY: sheetTranslateY }] },
             ]}
           >
-            <View style={styles.handleBar} />
+            {/* Light Editorial Header */}
+            <View style={styles.lightHeader}>
+              <View style={styles.handleBar} />
 
-            <View style={styles.header}>
-              <View style={styles.heroGroup}>
-                <View style={styles.iconBox}>
-                  {iconLoadFailed || !activeApp.iconUrl.trim() ? (
-                    <Text style={styles.iconFallback}>
-                      {activeApp.name.trim().charAt(0).toUpperCase() || '?'}
-                    </Text>
-                  ) : (
-                    <Image
-                      source={{ uri: activeApp.iconUrl }}
-                      style={styles.iconImage}
-                      onError={() => setIconLoadFailed(true)}
-                    />
-                  )}
-                </View>
+              <View style={styles.headerRow}>
+                <View style={styles.heroGroup}>
+                  <NeumorphicBox
+                    tone="light"
+                    variant="raised"
+                    borderRadius={RADII.md}
+                    contentStyle={styles.iconBox}
+                  >
+                    {iconLoadFailed || !activeApp.iconUrl.trim() ? (
+                      <Text style={styles.iconFallback}>
+                        {activeApp.name.trim().charAt(0).toUpperCase() || '?'}
+                      </Text>
+                    ) : (
+                      <Image
+                        source={{ uri: activeApp.iconUrl }}
+                        style={styles.iconImage}
+                        onError={() => setIconLoadFailed(true)}
+                      />
+                    )}
+                  </NeumorphicBox>
 
-                <View style={styles.heroInfo}>
-                  <View style={styles.titleRow}>
-                    <Text style={styles.title} numberOfLines={1}>
-                      {activeApp.name}
-                    </Text>
-                    {activeApp.status === 'beta' ? (
-                      <StatusBadge status="beta" />
-                    ) : null}
+                  <View style={styles.heroInfo}>
+                    <View style={styles.titleRow}>
+                      <Text style={styles.title} numberOfLines={1}>
+                        {activeApp.name}
+                      </Text>
+                      {activeApp.status === 'beta' ? (
+                        <StatusBadge status="beta" />
+                      ) : null}
+                    </View>
                   </View>
                 </View>
-              </View>
 
-              <Pressable
-                onPress={handleRequestClose}
-                accessibilityRole="button"
-                accessibilityLabel="Tutup"
-                style={({ pressed }) => [
-                  styles.closeIconButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-              </Pressable>
+                <NeumorphicButton
+                  onPress={handleRequestClose}
+                  accessibilityLabel="Tutup"
+                  tone="light"
+                  variant="raised"
+                  borderRadius={RADII.pill}
+                  contentStyle={styles.closeIconButton}
+                >
+                  <Ionicons name="close" size={18} color={COLORS.textOnLight} />
+                </NeumorphicButton>
+              </View>
             </View>
 
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.scrollContent}
+            {/* Seam-free Dark Content Panel */}
+            <View
+              style={[
+                styles.darkPanel,
+                { paddingBottom: Math.max(insets.bottom, SPACING.lg) },
+              ]}
             >
-              {/* 1. APA YANG BARU? */}
-              <View style={styles.block}>
-                <View style={styles.whatsNewTitleRow}>
-                  <Ionicons
-                    name="sparkles-outline"
-                    size={14}
-                    color={COLORS.accent}
-                  />
-                  <Text style={styles.whatsNewLabel}>APA YANG BARU?</Text>
-                </View>
-                <View style={styles.whatsNewCard}>
-                  {whatsNewItems.map((item, idx) => (
-                    <View key={`${idx}-${item}`} style={styles.whatsNewRow}>
-                      <View style={styles.whatsNewBullet} />
-                      <Text style={styles.whatsNewText}>{item}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-
-              {/* 2. DESKRIPSI */}
-              <View style={styles.block}>
-                <Text style={styles.sectionLabel}>DESKRIPSI</Text>
-                <Text style={styles.descriptionText}>
-                  {activeApp.description}
-                </Text>
-              </View>
-
-              {/* 3. METADATA VERSI */}
-              <View style={styles.metaCard}>
-                <View style={styles.metaRow}>
-                  <Text style={styles.metaLabel}>Terpasang</Text>
-                  <Text style={styles.metaValueMono}>
-                    {installedRecord
-                      ? `v${installedRecord.versionName} • Build ${
-                          installedRecord.installedVersionCode ?? '-'
-                        }`
-                      : 'Belum terpasang'}
-                  </Text>
-                </View>
-                <View style={styles.metaDivider} />
-                <View style={styles.metaRow}>
-                  <Text style={styles.metaLabel}>Tersedia</Text>
-                  <Text style={styles.metaValueMono}>
-                    v{activeApp.version} • Build {activeApp.buildNumber}
-                  </Text>
-                </View>
-                <View style={styles.metaDivider} />
-                <View style={styles.metaRow}>
-                  <Text style={styles.metaLabel}>Diperbarui</Text>
-                  <Text style={styles.metaValue}>
-                    {formatIsoDate(activeApp.updatedAt)}
-                  </Text>
-                </View>
-                <View style={styles.metaDivider} />
-                <View style={styles.metaRow}>
-                  <Text style={styles.metaLabel}>Paket</Text>
-                  <Text style={styles.metaValueMono}>{activeApp.id}</Text>
-                </View>
-              </View>
-            </ScrollView>
-
-            <View style={styles.footerActions}>
-              <Pressable
-                onPress={() => onPressRepo(activeApp)}
-                accessibilityRole="link"
-                accessibilityLabel={`Buka repository GitHub ${activeApp.name}`}
-                style={({ pressed }) => [
-                  styles.repoButton,
-                  pressed && styles.pressed,
-                ]}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={styles.scrollContent}
               >
-                <Ionicons
-                  name="logo-github"
-                  size={17}
-                  color={COLORS.textPrimary}
-                />
-                <Text style={styles.repoButtonText}>GitHub</Text>
-              </Pressable>
+                {/* 1. APA YANG BARU? */}
+                <View style={styles.block}>
+                  <View style={styles.whatsNewTitleRow}>
+                    <Ionicons
+                      name="sparkles-outline"
+                      size={14}
+                      color={COLORS.textOnDark}
+                    />
+                    <Text style={styles.whatsNewLabel}>APA YANG BARU?</Text>
+                  </View>
+                  <NeumorphicBox
+                    tone="dark"
+                    variant="raised"
+                    borderRadius={RADII.md}
+                    contentStyle={styles.whatsNewCard}
+                  >
+                    {whatsNewItems.map((item, idx) => (
+                      <View key={`${idx}-${item}`} style={styles.whatsNewRow}>
+                        <View style={styles.whatsNewBullet} />
+                        <Text style={styles.whatsNewText}>{item}</Text>
+                      </View>
+                    ))}
+                  </NeumorphicBox>
+                </View>
 
-              <Pressable
-                onPress={() => onPressAction(activeApp, action)}
-                disabled={isBusy}
-                accessibilityRole="button"
-                accessibilityLabel={`${primaryLabel} ${activeApp.name}`}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  {
-                    backgroundColor: actionTheme.backgroundColor,
-                    borderColor: actionTheme.borderColor,
-                  },
-                  pressed && !isBusy && styles.pressed,
-                  isBusy && styles.disabled,
-                ]}
-              >
-                {isBusy ? (
-                  <ActivityIndicator
-                    size="small"
-                    color={actionTheme.textColor}
-                  />
-                ) : (
-                  <Ionicons
-                    name={actionTheme.iconName}
-                    size={17}
-                    color={actionTheme.textColor}
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.primaryButtonText,
-                    { color: actionTheme.textColor },
-                  ]}
-                  numberOfLines={1}
+                {/* 2. DESKRIPSI */}
+                <View style={styles.block}>
+                  <Text style={styles.sectionLabel}>DESKRIPSI</Text>
+                  <Text style={styles.descriptionText}>
+                    {activeApp.description}
+                  </Text>
+                </View>
+
+                {/* 3. METADATA VERSI */}
+                <NeumorphicBox
+                  tone="dark"
+                  variant="raised"
+                  borderRadius={RADII.md}
+                  contentStyle={styles.metaCard}
                 >
-                  {primaryLabel}
-                </Text>
-              </Pressable>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Terpasang</Text>
+                    <Text style={styles.metaValue}>
+                      {installedRecord
+                        ? `v${installedRecord.versionName} • Build ${
+                            installedRecord.installedVersionCode ?? '-'
+                          }`
+                        : 'Belum terpasang'}
+                    </Text>
+                  </View>
+                  <View style={styles.metaDivider} />
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Tersedia</Text>
+                    <Text style={styles.metaValue}>
+                      v{activeApp.version} • Build {activeApp.buildNumber}
+                    </Text>
+                  </View>
+                  <View style={styles.metaDivider} />
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Diperbarui</Text>
+                    <Text style={styles.metaValue}>
+                      {formatIsoDate(activeApp.updatedAt)}
+                    </Text>
+                  </View>
+                  <View style={styles.metaDivider} />
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Paket</Text>
+                    <Text style={styles.metaValueMono}>{activeApp.id}</Text>
+                  </View>
+                </NeumorphicBox>
+              </ScrollView>
+
+              <View style={styles.footerActions}>
+                <NeumorphicButton
+                  onPress={() => onPressRepo(activeApp)}
+                  accessibilityRole="link"
+                  accessibilityLabel={`Buka repository GitHub ${activeApp.name}`}
+                  tone="dark"
+                  variant="raised"
+                  borderRadius={RADII.pill}
+                  contentStyle={styles.repoButton}
+                >
+                  <Ionicons
+                    name="logo-github"
+                    size={16}
+                    color={COLORS.textOnDark}
+                  />
+                  <Text style={styles.repoButtonText}>GitHub</Text>
+                </NeumorphicButton>
+
+                <NeumorphicButton
+                  onPress={() => onPressAction(activeApp, action)}
+                  disabled={isBusy}
+                  accessibilityLabel={`${primaryLabel} ${activeApp.name}`}
+                  tone="dark"
+                  variant="raised"
+                  backgroundColor={COLORS.textOnDark}
+                  borderWidth={0}
+                  borderRadius={RADII.pill}
+                  style={styles.primaryButtonWrapper}
+                  contentStyle={styles.primaryButton}
+                >
+                  {isBusy ? (
+                    <ActivityIndicator
+                      size="small"
+                      color={COLORS.canvasDark}
+                    />
+                  ) : (
+                    <Ionicons
+                      name={actionMeta.iconName}
+                      size={17}
+                      color={COLORS.canvasDark}
+                    />
+                  )}
+                  <Text style={styles.primaryButtonText} numberOfLines={1}>
+                    {primaryLabel}
+                  </Text>
+                </NeumorphicButton>
+              </View>
             </View>
           </Animated.View>
         ) : null}
@@ -363,25 +378,28 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     backgroundColor: COLORS.backdrop,
   },
-  sheet: {
-    backgroundColor: COLORS.card,
+  sheetContainer: {
+    backgroundColor: COLORS.canvasDark,
     borderTopLeftRadius: RADII.xl,
     borderTopRightRadius: RADII.xl,
-    borderTopWidth: 1,
-    borderColor: COLORS.borderStrong,
+    maxHeight: '88%',
+    overflow: 'hidden',
+  },
+  lightHeader: {
+    backgroundColor: COLORS.canvasLight,
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.md,
-    maxHeight: '84%',
+    paddingBottom: SPACING.lg + 28,
     gap: SPACING.md,
   },
   handleBar: {
-    width: 40,
+    width: 38,
     height: 4,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.borderStrong,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.lightBorder,
     alignSelf: 'center',
   },
-  header: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -396,10 +414,6 @@ const styles = StyleSheet.create({
   iconBox: {
     width: 52,
     height: 52,
-    borderRadius: 15,
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -410,8 +424,8 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   iconFallback: {
-    color: COLORS.accent,
-    fontSize: 22,
+    color: COLORS.textOnLight,
+    fontSize: 21,
     fontWeight: '700',
   },
   heroInfo: {
@@ -425,23 +439,28 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   title: {
-    color: COLORS.textPrimary,
-    fontSize: 19,
+    color: COLORS.textOnLight,
+    fontSize: 20,
     fontWeight: '700',
+    letterSpacing: -0.3,
     flexShrink: 1,
   },
   closeIconButton: {
-    width: 34,
-    height: 34,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 36,
+    height: 36,
+  },
+  darkPanel: {
+    backgroundColor: COLORS.canvasDark,
+    borderTopLeftRadius: RADII.xl,
+    borderTopRightRadius: RADII.xl,
+    marginTop: -28,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.xl,
+    flexShrink: 1,
+    gap: SPACING.lg,
   },
   scrollContent: {
-    gap: SPACING.md,
+    gap: SPACING.lg,
     paddingBottom: SPACING.xs,
   },
   block: {
@@ -453,17 +472,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   whatsNewLabel: {
-    color: COLORS.accent,
-    fontSize: 11,
+    color: COLORS.textOnDark,
+    fontSize: 11.5,
     fontWeight: '700',
     letterSpacing: 0.8,
   },
   whatsNewCard: {
-    backgroundColor: COLORS.accentSoft,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.accentBorder,
-    padding: SPACING.md,
+    padding: SPACING.lg,
     gap: SPACING.sm,
   },
   whatsNewRow: {
@@ -472,105 +487,86 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   whatsNewBullet: {
-    width: 6,
-    height: 6,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.accent,
-    marginTop: 7,
+    width: 5,
+    height: 5,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.textOnDark,
+    marginTop: 7.5,
   },
   whatsNewText: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 13.5,
     lineHeight: 20,
     flex: 1,
   },
   sectionLabel: {
-    color: COLORS.textMuted,
-    fontSize: 11,
+    color: COLORS.textOnDarkSecondary,
+    fontSize: 11.5,
     fontWeight: '700',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
   },
   descriptionText: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 13.5,
     lineHeight: 20,
   },
   metaCard: {
-    backgroundColor: COLORS.cardElevated,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: SPACING.lg,
     paddingVertical: SPACING.xs,
   },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 8,
+    paddingVertical: 10,
     gap: SPACING.md,
   },
   metaDivider: {
     height: 1,
-    backgroundColor: COLORS.border,
+    backgroundColor: COLORS.darkBorder,
   },
   metaLabel: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 12.5,
   },
   metaValue: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 12.5,
     fontWeight: '600',
   },
   metaValueMono: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
+    fontFamily: FONTS.mono,
     fontSize: 12,
-    fontFamily: 'monospace',
   },
   footerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: SPACING.md,
     paddingTop: SPACING.xs,
   },
   repoButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
     paddingVertical: 12,
     paddingHorizontal: SPACING.lg,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
   },
   repoButtonText: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 13.5,
     fontWeight: '600',
   },
-  primaryButton: {
+  primaryButtonWrapper: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+  },
+  primaryButton: {
     gap: 6,
     paddingVertical: 12,
     paddingHorizontal: SPACING.lg,
-    borderRadius: RADII.md,
-    borderWidth: 1,
   },
   primaryButtonText: {
+    color: COLORS.canvasDark,
     fontSize: 14,
     fontWeight: '700',
-  },
-  pressed: {
-    opacity: 0.78,
-  },
-  disabled: {
-    opacity: 0.72,
   },
 });

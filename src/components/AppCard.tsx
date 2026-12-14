@@ -9,16 +9,18 @@ import {
   View,
 } from 'react-native';
 import {
-  ACTION_BUTTON_THEMES,
+  ACTION_BUTTON_META,
   COLORS,
+  FLAT_SURFACES,
   RADII,
   SPACING,
-} from '../constants/theme';
+} from '../theme/theme';
 import type {
   AppInstallAction,
   AppInstallProgress,
   RegistryApp,
 } from '../types/registry';
+import { NeumorphicButton } from './Neumorphic';
 
 interface AppCardProps {
   app: RegistryApp;
@@ -29,25 +31,10 @@ interface AppCardProps {
   onPressAction: (app: RegistryApp, action: AppInstallAction) => void;
 }
 
-const FALLBACK_PALETTES = [
-  { bg: 'rgba(6, 182, 212, 0.16)', border: 'rgba(6, 182, 212, 0.36)', text: '#22D3EE' },
-  { bg: 'rgba(59, 130, 246, 0.16)', border: 'rgba(59, 130, 246, 0.36)', text: '#60A5FA' },
-  { bg: 'rgba(139, 92, 246, 0.16)', border: 'rgba(139, 92, 246, 0.36)', text: '#A78BFA' },
-  { bg: 'rgba(16, 185, 129, 0.16)', border: 'rgba(16, 185, 129, 0.36)', text: '#34D399' },
-] as const;
-
-function getFallbackPalette(seed: string) {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return FALLBACK_PALETTES[hash % FALLBACK_PALETTES.length];
-}
-
 /**
- * Minimalist consumer application card displaying only essential items:
- * app icon, app name, version badge, and the primary action button
- * (`Install`, `Update`, or `Buka`) with smooth download progress bar.
+ * Crisp Editorial Monochrome application card (`#1A1D24`, `borderRadius: 20`,
+ * 1px hairline border) with a `#111317` icon slot and high-contrast `#F4F5F7`
+ * pill CTAs for `Install` / `Update`.
  */
 export function AppCard({
   app,
@@ -59,9 +46,8 @@ export function AppCard({
 }: AppCardProps) {
   const [iconLoadFailed, setIconLoadFailed] = useState(false);
   const showFallbackIcon = iconLoadFailed || !app.iconUrl.trim();
-  const actionTheme = ACTION_BUTTON_THEMES[action];
+  const actionMeta = ACTION_BUTTON_META[action];
   const initialLetter = app.name.trim().charAt(0).toUpperCase() || '?';
-  const fallbackPalette = getFallbackPalette(app.id);
 
   const isBusy = Boolean(installProgress);
   const percentage = installProgress
@@ -72,35 +58,29 @@ export function AppCard({
   const primaryButtonLabel = isBusy
     ? installProgress?.phase === 'downloading'
       ? `Mengunduh ${percentage}%`
-      : 'Membuka Installer...'
-    : actionTheme.label;
+      : 'Installer...'
+    : actionMeta.label;
+
+  const isPrimaryAction = action === 'install' || action === 'update';
+  const buttonTextColor = isPrimaryAction
+    ? COLORS.canvasDark
+    : COLORS.textOnDark;
 
   return (
     <Pressable
       onPress={() => onPressCard(app)}
       accessibilityRole="button"
       accessibilityLabel={`Lihat detail ${app.name}`}
-      style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
+      style={({ pressed }) => [
+        FLAT_SURFACES.darkRaised,
+        styles.card,
+        pressed && styles.cardPressed,
+      ]}
     >
       <View style={styles.mainRow}>
-        <View
-          style={[
-            styles.iconContainer,
-            showFallbackIcon && {
-              backgroundColor: fallbackPalette.bg,
-              borderColor: fallbackPalette.border,
-            },
-          ]}
-        >
+        <View style={styles.iconContainer}>
           {showFallbackIcon ? (
-            <Text
-              style={[
-                styles.iconFallbackText,
-                { color: fallbackPalette.text },
-              ]}
-            >
-              {initialLetter}
-            </Text>
+            <Text style={styles.iconFallbackText}>{initialLetter}</Text>
           ) : (
             <Image
               source={{ uri: app.iconUrl }}
@@ -116,7 +96,14 @@ export function AppCard({
               {app.name}
             </Text>
             <View style={styles.versionBadge}>
-              <Text style={styles.versionText}>v{app.version}</Text>
+              <Text
+                style={[
+                  styles.versionText,
+                  action === 'update' && styles.versionTextHighlight,
+                ]}
+              >
+                v{app.version}
+              </Text>
             </View>
           </View>
 
@@ -125,40 +112,39 @@ export function AppCard({
           </Text>
         </View>
 
-        <Pressable
+        <NeumorphicButton
           onPress={(event) => {
             event.stopPropagation();
             onPressAction(app, action);
           }}
           disabled={buttonDisabled}
-          accessibilityRole="button"
           accessibilityLabel={`${primaryButtonLabel} ${app.name}`}
-          style={({ pressed }) => [
-            styles.actionButton,
-            {
-              backgroundColor: actionTheme.backgroundColor,
-              borderColor: actionTheme.borderColor,
-            },
-            pressed && !buttonDisabled && styles.buttonPressed,
-            isBusy && styles.actionButtonDisabled,
-          ]}
+          tone="dark"
+          variant="raised"
+          backgroundColor={
+            isPrimaryAction ? COLORS.textOnDark : COLORS.darkElevated
+          }
+          borderWidth={isPrimaryAction ? 0 : 1}
+          borderColor={isPrimaryAction ? undefined : COLORS.darkBorder}
+          borderRadius={RADII.pill}
+          contentStyle={styles.actionButton}
         >
           {isBusy ? (
-            <ActivityIndicator size="small" color={actionTheme.textColor} />
+            <ActivityIndicator size="small" color={buttonTextColor} />
           ) : (
             <Ionicons
-              name={actionTheme.iconName}
+              name={actionMeta.iconName}
               size={15}
-              color={actionTheme.textColor}
+              color={buttonTextColor}
             />
           )}
           <Text
-            style={[styles.actionButtonText, { color: actionTheme.textColor }]}
+            style={[styles.actionButtonText, { color: buttonTextColor }]}
             numberOfLines={1}
           >
             {primaryButtonLabel}
           </Text>
-        </Pressable>
+        </NeumorphicButton>
       </View>
 
       {installProgress ? (
@@ -176,16 +162,12 @@ export function AppCard({
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: COLORS.card,
     borderRadius: RADII.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    padding: SPACING.md,
+    padding: SPACING.lg,
     gap: SPACING.md,
   },
   cardPressed: {
-    backgroundColor: COLORS.cardElevated,
-    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.darkElevated,
   },
   mainRow: {
     flexDirection: 'row',
@@ -193,12 +175,12 @@ const styles = StyleSheet.create({
     gap: SPACING.md,
   },
   iconContainer: {
-    width: 50,
-    height: 50,
-    borderRadius: 14,
-    backgroundColor: COLORS.cardElevated,
+    width: 48,
+    height: 48,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.canvasDark,
     borderWidth: 1,
-    borderColor: COLORS.borderStrong,
+    borderColor: COLORS.darkBorder,
     alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
@@ -209,7 +191,8 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   iconFallbackText: {
-    fontSize: 20,
+    color: COLORS.textOnDark,
+    fontSize: 19,
     fontWeight: '700',
   },
   infoBlock: {
@@ -223,64 +206,54 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   appName: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 16,
     fontWeight: '700',
     flexShrink: 1,
   },
   description: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 16.5,
+    color: COLORS.textOnDarkSecondary,
+    fontSize: 12.5,
+    lineHeight: 17.5,
   },
   versionBadge: {
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADII.full,
+    backgroundColor: COLORS.canvasDark,
+    borderRadius: RADII.pill,
     paddingHorizontal: 8,
     paddingVertical: 2,
     flexShrink: 0,
   },
   versionText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 11.5,
     fontWeight: '600',
   },
+  versionTextHighlight: {
+    color: COLORS.textOnDark,
+  },
   actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: 5,
     paddingVertical: 9,
-    paddingHorizontal: SPACING.md,
-    borderRadius: RADII.md,
-    borderWidth: 1,
-    minWidth: 86,
-    maxWidth: 164,
-  },
-  actionButtonDisabled: {
-    opacity: 0.72,
+    paddingHorizontal: 14,
+    minWidth: 84,
+    maxWidth: 156,
   },
   actionButtonText: {
     fontSize: 12.5,
     fontWeight: '700',
   },
-  buttonPressed: {
-    opacity: 0.78,
-  },
   progressContainer: {
     paddingTop: 2,
   },
   progressTrack: {
-    height: 5,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.background,
+    height: 6,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.canvasDark,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.accent,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.textOnDark,
   },
 });

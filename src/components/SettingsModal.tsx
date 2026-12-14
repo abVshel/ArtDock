@@ -1,19 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Modal,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import appConfig from '../../app.json';
-import { COLORS, RADII, SPACING } from '../constants/theme';
 import { canRequestPackageInstalls } from '../services/androidPackageBridge';
 import {
   type ApkCacheStats,
@@ -22,6 +21,7 @@ import {
   getApkCacheStats,
   openUnknownAppsSettings,
 } from '../services/apkInstallerService';
+import { COLORS, FONTS, RADII, SPACING } from '../theme/theme';
 import type {
   AppInstallProgress,
   ArtDockPreferences,
@@ -29,6 +29,7 @@ import type {
   RegistryApp,
 } from '../types/registry';
 import { ArtDockLogo } from './ArtDockLogo';
+import { NeumorphicBox, NeumorphicButton } from './Neumorphic';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -47,9 +48,56 @@ interface SettingsModalProps {
   onApkCacheCleared: (deletedCount: number, freedBytes: number) => void;
 }
 
+interface EditorialPillSwitchProps {
+  value: boolean;
+  onValueChange: (nextValue: boolean) => void;
+  accessibilityLabel: string;
+}
+
+const KNOB_TRAVEL_PX = 20;
+
+function EditorialPillSwitch({
+  value,
+  onValueChange,
+  accessibilityLabel,
+}: EditorialPillSwitchProps) {
+  const knobX = useRef(new Animated.Value(value ? KNOB_TRAVEL_PX : 0)).current;
+
+  useEffect(() => {
+    Animated.spring(knobX, {
+      toValue: value ? KNOB_TRAVEL_PX : 0,
+      useNativeDriver: true,
+      damping: 22,
+      stiffness: 260,
+      mass: 0.85,
+    }).start();
+  }, [knobX, value]);
+
+  return (
+    <Pressable
+      onPress={() => onValueChange(!value)}
+      accessibilityRole="switch"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ checked: value }}
+      style={[
+        styles.toggleTrack,
+        value ? styles.toggleTrackActive : styles.toggleTrackInactive,
+      ]}
+    >
+      <Animated.View
+        style={[
+          styles.toggleThumb,
+          value ? styles.toggleThumbOn : styles.toggleThumbOff,
+          { transform: [{ translateX: knobX }] },
+        ]}
+      />
+    </Pressable>
+  );
+}
+
 /**
- * Consumer-focused Settings sheet presenting ArtDock self-update controls,
- * APK installation permission status, general update/cache preferences, and metadata.
+ * Crisp Editorial Monochrome two-tone Settings sheet featuring a seamless
+ * `#F4F5F7` header flowing into a `#111317` panel with `#1A1D24` cards.
  */
 export function SettingsModal({
   visible,
@@ -142,6 +190,8 @@ export function SettingsModal({
       ? `Perbarui ke v${selfAppEntry.version}`
       : 'Perbarui';
 
+  const canClearCache = !isClearingCache && cacheStats.fileCount > 0;
+
   return (
     <Modal
       visible={visible}
@@ -157,295 +207,349 @@ export function SettingsModal({
           accessibilityLabel="Tutup pengaturan"
         />
 
-        <View
-          style={[
-            styles.sheet,
-            { paddingBottom: Math.max(insets.bottom, SPACING.lg) },
-          ]}
-        >
-          <View style={styles.handleBar} />
+        <View style={styles.sheetContainer}>
+          {/* Light Editorial Header */}
+          <View style={styles.lightHeader}>
+            <View style={styles.handleBar} />
 
-          <View style={styles.header}>
-            <View style={styles.headerTitleGroup}>
-              <Ionicons
-                name="settings-outline"
-                size={20}
-                color={COLORS.accent}
-              />
-              <Text style={styles.title}>Pengaturan</Text>
+            <View style={styles.headerRow}>
+              <View style={styles.headerTitleGroup}>
+                <Ionicons
+                  name="settings-outline"
+                  size={20}
+                  color={COLORS.textOnLight}
+                />
+                <Text style={styles.title}>Pengaturan</Text>
+              </View>
+
+              <NeumorphicButton
+                onPress={onClose}
+                accessibilityLabel="Tutup pengaturan"
+                tone="light"
+                variant="raised"
+                borderRadius={RADII.pill}
+                contentStyle={styles.closeButton}
+              >
+                <Ionicons name="close" size={18} color={COLORS.textOnLight} />
+              </NeumorphicButton>
             </View>
-
-            <Pressable
-              onPress={onClose}
-              accessibilityRole="button"
-              accessibilityLabel="Tutup pengaturan"
-              style={({ pressed }) => [
-                styles.closeButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="close" size={20} color={COLORS.textSecondary} />
-            </Pressable>
           </View>
 
-          <ScrollView
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.scrollContent}
+          {/* Seam-free Dark Content Panel */}
+          <View
+            style={[
+              styles.darkPanel,
+              { paddingBottom: Math.max(insets.bottom, SPACING.lg) },
+            ]}
           >
-            {/* 1. Pembaruan ArtDock */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Pembaruan ArtDock</Text>
-                {hasSelfUpdate && selfAppEntry ? (
-                  <View style={styles.updateBadgeAvailable}>
-                    <View style={styles.updateBadgeDot} />
-                    <Text style={styles.updateBadgeText}>Versi Baru</Text>
-                  </View>
-                ) : null}
-              </View>
-
-              <View style={styles.updateMetaList}>
-                <View style={styles.aboutMetaRow}>
-                  <Text style={styles.aboutMetaLabel}>Terpasang</Text>
-                  <Text style={styles.aboutMetaValue}>
-                    {installedVersionLabel}
-                  </Text>
-                </View>
-
-                {hasSelfUpdate && selfAppEntry ? (
-                  <View style={styles.aboutMetaRow}>
-                    <Text style={styles.aboutMetaLabel}>Tersedia</Text>
-                    <Text style={styles.updateTargetVersion}>
-                      {`v${selfAppEntry.version} • Build ${selfAppEntry.buildNumber}`}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-
-              {hasSelfUpdate && selfAppEntry ? (
-                <>
-                  <Pressable
-                    onPress={() => onPressSelfUpdate(selfAppEntry)}
-                    disabled={selfUpdateDisabled}
-                    accessibilityRole="button"
-                    accessibilityLabel={selfUpdateButtonLabel}
-                    style={({ pressed }) => [
-                      styles.selfUpdateButton,
-                      pressed && !selfUpdateDisabled && styles.pressed,
-                      selfUpdateDisabled && styles.disabled,
-                    ]}
-                  >
-                    {isSelfBusy ? (
-                      <ActivityIndicator
-                        size="small"
-                        color={COLORS.accentText}
-                      />
-                    ) : (
-                      <Ionicons
-                        name="arrow-up-circle-outline"
-                        size={17}
-                        color={COLORS.accentText}
-                      />
-                    )}
-                    <Text style={styles.selfUpdateButtonText} numberOfLines={1}>
-                      {selfUpdateButtonLabel}
-                    </Text>
-                  </Pressable>
-
-                  {isSelfBusy ? (
-                    <View style={styles.progressTrack}>
-                      <View
-                        style={[
-                          styles.progressFill,
-                          { width: `${selfPercentage}%` },
-                        ]}
-                      />
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.scrollContent}
+            >
+              {/* 1. Pembaruan ArtDock */}
+              <NeumorphicBox
+                tone="dark"
+                variant="raised"
+                borderRadius={RADII.lg}
+                contentStyle={styles.sectionCard}
+              >
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={styles.sectionTitle}>Pembaruan ArtDock</Text>
+                  {hasSelfUpdate && selfAppEntry ? (
+                    <View style={styles.updateBadgeAvailable}>
+                      <View style={styles.updateBadgeDot} />
+                      <Text style={styles.updateBadgeText}>Versi Baru</Text>
                     </View>
                   ) : null}
-                </>
-              ) : (
-                <Text style={styles.sectionHint}>Versi terbaru terpasang.</Text>
-              )}
+                </View>
 
-              {selfUpdateError ? (
-                <Text style={styles.selfUpdateErrorText}>{selfUpdateError}</Text>
-              ) : null}
-            </View>
-
-            {/* 2. Status Izin Instalasi APK */}
-            <View style={styles.sectionCard}>
-              <View style={styles.sectionHeaderRow}>
-                <Text style={styles.sectionTitle}>Izin Instalasi APK</Text>
-                {isPermissionActive ? (
-                  <View style={styles.permissionBadgeActive}>
-                    <Ionicons
-                      name="checkmark-circle"
-                      size={14}
-                      color={COLORS.successText}
-                    />
-                    <Text style={styles.permissionBadgeActiveText}>
-                      Izin Instalasi Aktif
+                <View style={styles.metaList}>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.metaLabel}>Terpasang</Text>
+                    <Text style={styles.metaValue}>
+                      {installedVersionLabel}
                     </Text>
                   </View>
+
+                  {hasSelfUpdate && selfAppEntry ? (
+                    <>
+                      <View style={styles.divider} />
+                      <View style={styles.metaRow}>
+                        <Text style={styles.metaLabel}>Tersedia</Text>
+                        <Text style={styles.metaValue}>
+                          {`v${selfAppEntry.version} • Build ${selfAppEntry.buildNumber}`}
+                        </Text>
+                      </View>
+                    </>
+                  ) : null}
+                </View>
+
+                {hasSelfUpdate && selfAppEntry ? (
+                  <>
+                    <NeumorphicButton
+                      onPress={() => onPressSelfUpdate(selfAppEntry)}
+                      disabled={selfUpdateDisabled}
+                      accessibilityLabel={selfUpdateButtonLabel}
+                      tone="dark"
+                      variant="raised"
+                      backgroundColor={COLORS.textOnDark}
+                      borderWidth={0}
+                      borderRadius={RADII.pill}
+                      contentStyle={styles.primaryActionButton}
+                    >
+                      {isSelfBusy ? (
+                        <ActivityIndicator
+                          size="small"
+                          color={COLORS.canvasDark}
+                        />
+                      ) : (
+                        <Ionicons
+                          name="arrow-up-circle-outline"
+                          size={17}
+                          color={COLORS.canvasDark}
+                        />
+                      )}
+                      <Text
+                        style={styles.primaryActionButtonText}
+                        numberOfLines={1}
+                      >
+                        {selfUpdateButtonLabel}
+                      </Text>
+                    </NeumorphicButton>
+
+                    {isSelfBusy ? (
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            { width: `${selfPercentage}%` },
+                          ]}
+                        />
+                      </View>
+                    ) : null}
+                  </>
                 ) : (
-                  <View style={styles.permissionBadgeInactive}>
-                    <Ionicons
-                      name="alert-circle"
-                      size={14}
-                      color={COLORS.warningText}
-                    />
-                    <Text style={styles.permissionBadgeInactiveText}>
-                      {localPermissionGranted === false
-                        ? 'Belum Aktif'
-                        : 'Perlu Izin'}
-                    </Text>
-                  </View>
-                )}
-              </View>
-
-              {!isPermissionActive ? (
-                <>
                   <Text style={styles.sectionHint}>
-                    Aktifkan izin instalasi agar pembaruan dapat dipasang langsung.
+                    Versi terbaru terpasang.
                   </Text>
-                  <Pressable
-                    onPress={handleOpenPermissionSettings}
-                    accessibilityRole="button"
-                    accessibilityLabel="Aktifkan Izin Instalasi"
-                    style={({ pressed }) => [
-                      styles.activatePermissionButton,
-                      pressed && styles.pressed,
-                    ]}
+                )}
+
+                {selfUpdateError ? (
+                  <NeumorphicBox
+                    tone="dark"
+                    variant="inset"
+                    borderRadius={RADII.sm}
+                    borderColor={COLORS.danger}
+                    contentStyle={styles.inlineErrorBox}
                   >
                     <Ionicons
-                      name="shield-checkmark-outline"
+                      name="alert-circle-outline"
                       size={16}
-                      color={COLORS.accentText}
+                      color={COLORS.danger}
                     />
-                    <Text style={styles.activatePermissionText}>
-                      Aktifkan Izin Instalasi
+                    <Text style={styles.selfUpdateErrorText}>
+                      {selfUpdateError}
                     </Text>
-                  </Pressable>
-                </>
-              ) : null}
+                  </NeumorphicBox>
+                ) : null}
+              </NeumorphicBox>
 
-              {permissionNotice ? (
-                <Text style={styles.noticeText}>{permissionNotice}</Text>
-              ) : null}
-            </View>
-
-            {/* 3. Preferensi Umum & Cache */}
-            <View style={styles.sectionCard}>
-              <Text style={styles.sectionTitle}>Preferensi Umum</Text>
-
-              <View style={styles.preferenceRow}>
-                <View style={styles.preferenceTextBlock}>
-                  <Text style={styles.preferenceLabel}>
-                    Pembaruan otomatis
-                  </Text>
-                  <Text style={styles.preferenceSublabel}>
-                    Periksa versi baru saat aplikasi dibuka.
-                  </Text>
-                </View>
-
-                <Switch
-                  value={preferences.autoCheckUpdatesOnLaunch}
-                  onValueChange={(value) => {
-                    void onToggleAutoCheckUpdates(value);
-                  }}
-                  trackColor={{
-                    false: COLORS.borderStrong,
-                    true: COLORS.accentBorder,
-                  }}
-                  thumbColor={
-                    preferences.autoCheckUpdatesOnLaunch
-                      ? COLORS.accent
-                      : COLORS.textMuted
-                  }
-                />
-              </View>
-
-              <View style={styles.divider} />
-
-              <View style={styles.cacheSummaryRow}>
-                <View style={styles.cacheInfoBlock}>
-                  <Text style={styles.preferenceLabel}>Cache Unduhan APK</Text>
-                  <Text style={styles.preferenceSublabel}>
-                    {cacheStats.fileCount > 0
-                      ? `${cacheStats.fileCount} file tersimpan`
-                      : 'Tidak ada file tersimpan'}
-                  </Text>
-                </View>
-                <View style={styles.cacheSizePill}>
-                  <Text style={styles.cacheSizeText}>
-                    {formatBytes(cacheStats.totalBytes)}
-                  </Text>
-                </View>
-              </View>
-
-              <Pressable
-                onPress={handleClearCachePress}
-                disabled={isClearingCache || cacheStats.fileCount === 0}
-                accessibilityRole="button"
-                accessibilityLabel="Bersihkan Cache Unduhan APK"
-                style={({ pressed }) => [
-                  styles.clearCacheButton,
-                  pressed &&
-                    !isClearingCache &&
-                    cacheStats.fileCount > 0 &&
-                    styles.pressed,
-                  (isClearingCache || cacheStats.fileCount === 0) &&
-                    styles.disabled,
-                ]}
+              {/* 2. Status Izin Instalasi APK */}
+              <NeumorphicBox
+                tone="dark"
+                variant="raised"
+                borderRadius={RADII.lg}
+                contentStyle={styles.sectionCard}
               >
-                {isClearingCache ? (
-                  <ActivityIndicator size="small" color={COLORS.warningText} />
-                ) : (
-                  <Ionicons
-                    name="trash-outline"
-                    size={16}
-                    color={
-                      cacheStats.fileCount > 0
-                        ? COLORS.warningText
-                        : COLORS.textMuted
-                    }
-                  />
-                )}
-                <Text
-                  style={[
-                    styles.clearCacheButtonText,
-                    cacheStats.fileCount === 0 && styles.clearCacheDisabledText,
-                  ]}
-                >
-                  {isClearingCache
-                    ? 'Membersihkan...'
-                    : cacheStats.fileCount > 0
-                      ? 'Bersihkan Cache Unduhan APK'
-                      : 'Cache Unduhan Bersih'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* 4. Tentang ArtDock */}
-            <View style={styles.sectionCard}>
-              <View style={styles.aboutHero}>
-                <ArtDockLogo size={48} />
-                <View style={styles.aboutHeroText}>
-                  <Text style={styles.aboutTitle}>{appConfig.expo.name}</Text>
-                  <Text style={styles.aboutSubtitle}>
-                    Station Aplikasi Android
-                  </Text>
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={styles.sectionTitle}>Izin Instalasi APK</Text>
+                  {isPermissionActive ? (
+                    <NeumorphicBox
+                      tone="dark"
+                      variant="inset"
+                      borderRadius={RADII.pill}
+                      contentStyle={styles.permissionBadgeActive}
+                    >
+                      <Ionicons
+                        name="checkmark-circle"
+                        size={14}
+                        color={COLORS.textOnDark}
+                      />
+                      <Text style={styles.permissionBadgeActiveText}>
+                        Izin Instalasi Aktif
+                      </Text>
+                    </NeumorphicBox>
+                  ) : (
+                    <View style={styles.permissionBadgeInactive}>
+                      <Ionicons
+                        name="alert-circle"
+                        size={14}
+                        color={COLORS.textOnDark}
+                      />
+                      <Text style={styles.permissionBadgeInactiveText}>
+                        {localPermissionGranted === false
+                          ? 'Belum Aktif'
+                          : 'Perlu Izin'}
+                      </Text>
+                    </View>
+                  )}
                 </View>
-              </View>
 
-              <View style={styles.divider} />
+                {!isPermissionActive ? (
+                  <>
+                    <Text style={styles.sectionHint}>
+                      Aktifkan izin instalasi agar pembaruan dapat dipasang
+                      langsung.
+                    </Text>
+                    <NeumorphicButton
+                      onPress={handleOpenPermissionSettings}
+                      accessibilityLabel="Aktifkan Izin Instalasi"
+                      tone="dark"
+                      variant="raised"
+                      backgroundColor={COLORS.textOnDark}
+                      borderWidth={0}
+                      borderRadius={RADII.pill}
+                      contentStyle={styles.primaryActionButton}
+                    >
+                      <Ionicons
+                        name="shield-checkmark-outline"
+                        size={16}
+                        color={COLORS.canvasDark}
+                      />
+                      <Text style={styles.primaryActionButtonText}>
+                        Aktifkan Izin Instalasi
+                      </Text>
+                    </NeumorphicButton>
+                  </>
+                ) : null}
 
-              <View style={styles.aboutMetaRow}>
-                <Text style={styles.aboutMetaLabel}>Paket</Text>
-                <Text style={styles.aboutMetaValue}>{packageName}</Text>
-              </View>
-            </View>
-          </ScrollView>
+                {permissionNotice ? (
+                  <Text style={styles.noticeText}>{permissionNotice}</Text>
+                ) : null}
+              </NeumorphicBox>
+
+              {/* 3. Preferensi Umum & Cache */}
+              <NeumorphicBox
+                tone="dark"
+                variant="raised"
+                borderRadius={RADII.lg}
+                contentStyle={styles.sectionCard}
+              >
+                <Text style={styles.sectionTitle}>Preferensi Umum</Text>
+
+                <View style={styles.preferenceRow}>
+                  <View style={styles.preferenceTextBlock}>
+                    <Text style={styles.preferenceLabel}>
+                      Pembaruan otomatis
+                    </Text>
+                    <Text style={styles.preferenceSublabel}>
+                      Periksa versi baru saat aplikasi dibuka.
+                    </Text>
+                  </View>
+
+                  <EditorialPillSwitch
+                    value={preferences.autoCheckUpdatesOnLaunch}
+                    onValueChange={(value) => {
+                      void onToggleAutoCheckUpdates(value);
+                    }}
+                    accessibilityLabel="Periksa pembaruan otomatis"
+                  />
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.cacheSummaryRow}>
+                  <View style={styles.cacheInfoBlock}>
+                    <Text style={styles.preferenceLabel}>
+                      Cache Unduhan APK
+                    </Text>
+                    <Text style={styles.preferenceSublabel}>
+                      {cacheStats.fileCount > 0
+                        ? `${cacheStats.fileCount} file tersimpan`
+                        : 'Tidak ada file tersimpan'}
+                    </Text>
+                  </View>
+                  <NeumorphicBox
+                    tone="dark"
+                    variant="inset"
+                    borderRadius={RADII.pill}
+                    contentStyle={styles.cacheSizePill}
+                  >
+                    <Text style={styles.cacheSizeText}>
+                      {formatBytes(cacheStats.totalBytes)}
+                    </Text>
+                  </NeumorphicBox>
+                </View>
+
+                <NeumorphicButton
+                  onPress={handleClearCachePress}
+                  disabled={!canClearCache}
+                  accessibilityLabel="Bersihkan Cache Unduhan APK"
+                  tone="dark"
+                  variant="inset"
+                  borderRadius={RADII.pill}
+                  borderColor={
+                    cacheStats.fileCount > 0 ? COLORS.danger : undefined
+                  }
+                  contentStyle={styles.clearCacheButton}
+                >
+                  {isClearingCache ? (
+                    <ActivityIndicator size="small" color={COLORS.danger} />
+                  ) : (
+                    <Ionicons
+                      name="trash-outline"
+                      size={15}
+                      color={
+                        cacheStats.fileCount > 0
+                          ? COLORS.danger
+                          : COLORS.textOnDarkSecondary
+                      }
+                    />
+                  )}
+                  <Text
+                    style={[
+                      styles.clearCacheButtonText,
+                      cacheStats.fileCount === 0 &&
+                        styles.clearCacheDisabledText,
+                    ]}
+                  >
+                    {isClearingCache
+                      ? 'Membersihkan...'
+                      : cacheStats.fileCount > 0
+                        ? 'Bersihkan Cache Unduhan APK'
+                        : 'Cache Unduhan Bersih'}
+                  </Text>
+                </NeumorphicButton>
+              </NeumorphicBox>
+
+              {/* 4. Tentang ArtDock */}
+              <NeumorphicBox
+                tone="dark"
+                variant="raised"
+                borderRadius={RADII.lg}
+                contentStyle={styles.sectionCard}
+              >
+                <View style={styles.aboutHero}>
+                  <ArtDockLogo size={42} tone="dark" />
+                  <View style={styles.aboutHeroText}>
+                    <Text style={styles.aboutTitle}>
+                      {appConfig.expo.name}
+                    </Text>
+                    <Text style={styles.aboutSubtitle}>
+                      Station Aplikasi Android
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.metaRow}>
+                  <Text style={styles.metaLabel}>Paket</Text>
+                  <Text style={styles.metaValueMono}>{packageName}</Text>
+                </View>
+              </NeumorphicBox>
+            </ScrollView>
+          </View>
         </View>
       </View>
     </Modal>
@@ -461,25 +565,28 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     backgroundColor: COLORS.backdrop,
   },
-  sheet: {
-    backgroundColor: COLORS.card,
+  sheetContainer: {
+    backgroundColor: COLORS.canvasDark,
     borderTopLeftRadius: RADII.xl,
     borderTopRightRadius: RADII.xl,
-    borderTopWidth: 1,
-    borderColor: COLORS.borderStrong,
+    maxHeight: '88%',
+    overflow: 'hidden',
+  },
+  lightHeader: {
+    backgroundColor: COLORS.canvasLight,
     paddingHorizontal: SPACING.xl,
     paddingTop: SPACING.md,
-    maxHeight: '86%',
+    paddingBottom: SPACING.lg + 28,
     gap: SPACING.md,
   },
   handleBar: {
-    width: 40,
+    width: 38,
     height: 4,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.borderStrong,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.lightBorder,
     alignSelf: 'center',
   },
-  header: {
+  headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -491,29 +598,29 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   title: {
-    color: COLORS.textPrimary,
-    fontSize: 18,
+    color: COLORS.textOnLight,
+    fontSize: 20,
     fontWeight: '700',
+    letterSpacing: -0.3,
   },
   closeButton: {
-    width: 34,
-    height: 34,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    width: 36,
+    height: 36,
+  },
+  darkPanel: {
+    backgroundColor: COLORS.canvasDark,
+    borderTopLeftRadius: RADII.xl,
+    borderTopRightRadius: RADII.xl,
+    marginTop: -28,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.xl,
+    flexShrink: 1,
   },
   scrollContent: {
     gap: SPACING.md,
-    paddingBottom: SPACING.md,
+    paddingBottom: SPACING.xs,
   },
   sectionCard: {
-    backgroundColor: COLORS.cardElevated,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     padding: SPACING.lg,
     gap: SPACING.md,
   },
@@ -525,64 +632,120 @@ const styles = StyleSheet.create({
     gap: SPACING.sm,
   },
   sectionTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 14,
+    color: COLORS.textOnDark,
+    fontSize: 14.5,
     fontWeight: '700',
   },
   sectionHint: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 12.5,
     lineHeight: 18,
+  },
+  updateBadgeAvailable: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: COLORS.textOnDark,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 4,
+  },
+  updateBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.canvasDark,
+  },
+  updateBadgeText: {
+    color: COLORS.canvasDark,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  metaList: {
+    gap: SPACING.sm,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.md,
+  },
+  metaLabel: {
+    color: COLORS.textOnDarkSecondary,
+    fontSize: 12.5,
+  },
+  metaValue: {
+    color: COLORS.textOnDark,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  metaValueMono: {
+    color: COLORS.textOnDark,
+    fontFamily: FONTS.mono,
+    fontSize: 12,
+  },
+  primaryActionButton: {
+    gap: SPACING.sm,
+    paddingVertical: 12,
+    paddingHorizontal: SPACING.md,
+  },
+  primaryActionButtonText: {
+    color: COLORS.canvasDark,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.canvasDark,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.textOnDark,
+  },
+  inlineErrorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.sm,
+  },
+  selfUpdateErrorText: {
+    color: COLORS.textOnDark,
+    fontSize: 12,
+    lineHeight: 17,
+    flex: 1,
   },
   permissionBadgeActive: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: COLORS.successSoft,
-    borderWidth: 1,
-    borderColor: COLORS.successBorder,
-    borderRadius: RADII.full,
-    paddingHorizontal: SPACING.md,
+    paddingHorizontal: SPACING.sm,
     paddingVertical: 4,
   },
   permissionBadgeActiveText: {
-    color: COLORS.successText,
+    color: COLORS.textOnDark,
     fontSize: 11.5,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   permissionBadgeInactive: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: COLORS.warningSoft,
-    borderWidth: 1,
-    borderColor: COLORS.warningBorder,
-    borderRadius: RADII.full,
-    paddingHorizontal: SPACING.md,
+    backgroundColor: COLORS.danger,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.sm,
     paddingVertical: 4,
   },
   permissionBadgeInactiveText: {
-    color: COLORS.warningText,
+    color: COLORS.textOnDark,
     fontSize: 11.5,
     fontWeight: '700',
   },
-  activatePermissionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.accent,
-    borderRadius: RADII.md,
-    paddingVertical: 11,
-    paddingHorizontal: SPACING.md,
-  },
-  activatePermissionText: {
-    color: COLORS.accentText,
-    fontSize: 13,
-    fontWeight: '700',
-  },
   noticeText: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -597,18 +760,46 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   preferenceLabel: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 13.5,
     fontWeight: '600',
   },
   preferenceSublabel: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 12,
     lineHeight: 17,
   },
+  toggleTrack: {
+    width: 52,
+    height: 30,
+    borderRadius: RADII.pill,
+    padding: 4,
+    justifyContent: 'center',
+  },
+  toggleTrackActive: {
+    backgroundColor: COLORS.textOnDark,
+    borderWidth: 1,
+    borderColor: COLORS.textOnDark,
+  },
+  toggleTrackInactive: {
+    backgroundColor: COLORS.darkSwitchTrackOff,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+  },
+  toggleThumb: {
+    width: 22,
+    height: 22,
+    borderRadius: RADII.pill,
+  },
+  toggleThumbOn: {
+    backgroundColor: COLORS.canvasDark,
+  },
+  toggleThumbOff: {
+    backgroundColor: COLORS.switchThumbOff,
+  },
   divider: {
     height: 1,
-    backgroundColor: COLORS.border,
+    backgroundColor: COLORS.darkBorder,
   },
   cacheSummaryRow: {
     flexDirection: 'row',
@@ -621,37 +812,26 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   cacheSizePill: {
-    backgroundColor: COLORS.background,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADII.full,
     paddingHorizontal: SPACING.md,
-    paddingVertical: 5,
+    paddingVertical: 4,
   },
   cacheSizeText: {
-    color: COLORS.accent,
+    color: COLORS.textOnDark,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   clearCacheButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
     gap: SPACING.sm,
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: SPACING.md,
-    borderRadius: RADII.md,
-    backgroundColor: COLORS.warningSoft,
-    borderWidth: 1,
-    borderColor: COLORS.warningBorder,
   },
   clearCacheButtonText: {
-    color: COLORS.warningText,
-    fontSize: 13,
-    fontWeight: '700',
+    color: COLORS.textOnDark,
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   clearCacheDisabledText: {
-    color: COLORS.textMuted,
+    color: COLORS.textOnDarkSecondary,
   },
   aboutHero: {
     flexDirection: 'row',
@@ -663,94 +843,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   aboutTitle: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnDark,
     fontSize: 16,
     fontWeight: '700',
   },
   aboutSubtitle: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 12.5,
-  },
-  updateBadgeAvailable: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: COLORS.accentSoft,
-    borderWidth: 1,
-    borderColor: COLORS.accentBorder,
-    borderRadius: RADII.full,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 4,
-  },
-  updateBadgeDot: {
-    width: 6,
-    height: 6,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.accent,
-  },
-  updateBadgeText: {
-    color: COLORS.accent,
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  updateMetaList: {
-    gap: SPACING.xs,
-  },
-  updateTargetVersion: {
-    color: COLORS.accent,
-    fontSize: 12.5,
-    fontWeight: '700',
-    fontFamily: 'monospace',
-  },
-  selfUpdateButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: SPACING.sm,
-    backgroundColor: COLORS.accent,
-    borderRadius: RADII.md,
-    paddingVertical: 11,
-    paddingHorizontal: SPACING.md,
-  },
-  selfUpdateButtonText: {
-    color: COLORS.accentText,
-    fontSize: 13.5,
-    fontWeight: '700',
-  },
-  progressTrack: {
-    height: 5,
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.background,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: RADII.full,
-    backgroundColor: COLORS.accent,
-  },
-  selfUpdateErrorText: {
-    color: COLORS.warningText,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  aboutMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  aboutMetaLabel: {
-    color: COLORS.textSecondary,
-    fontSize: 12.5,
-  },
-  aboutMetaValue: {
-    color: COLORS.textPrimary,
-    fontSize: 12.5,
-    fontFamily: 'monospace',
-  },
-  pressed: {
-    opacity: 0.78,
-  },
-  disabled: {
-    opacity: 0.52,
   },
 });

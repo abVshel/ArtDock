@@ -5,19 +5,23 @@ import {
   FlatList,
   LayoutAnimation,
   Platform,
-  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
   UIManager,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppCard } from '../components/AppCard';
 import { AppDetailSheet } from '../components/AppDetailSheet';
+import { NeumorphicBox, NeumorphicButton } from '../components/Neumorphic';
 import { SettingsModal } from '../components/SettingsModal';
 import { StationHeader } from '../components/StationHeader';
-import { COLORS, RADII, SPACING } from '../constants/theme';
+import {
+  COLORS,
+  RADII,
+  SPACING,
+} from '../theme/theme';
 import {
   canRequestPackageInstalls,
   isNativePackageBridgeAvailable,
@@ -34,6 +38,7 @@ import {
   fetchInstalledAppsMap,
   fetchSelfInstalledRecord,
   fetchSingleInstalledAppRecord,
+  formatRelativeSyncTime,
   getBundledSelfAppRecord,
   hasSelfAppUpdate,
   isSelfArtDockApp,
@@ -79,11 +84,23 @@ function CardSeparator() {
   return <View style={styles.cardSeparator} />;
 }
 
+function formatCatalogSyncLabel(syncState: RegistrySyncState): string {
+  if (!syncState.lastSyncedAt) {
+    return syncState.status === 'syncing'
+      ? 'Memeriksa pembaruan...'
+      : 'Belum diperbarui';
+  }
+  const relative = formatRelativeSyncTime(syncState.lastSyncedAt);
+  const normalized = relative.charAt(0).toLowerCase() + relative.slice(1);
+  return `Diperbarui ${normalized}`;
+}
+
 /**
  * Main ArtDock consumer dashboard with automatic background sync,
  * segmented filter pills, sleek app cards, and app detail sheet.
  */
 export function DashboardScreen() {
+  const insets = useSafeAreaInsets();
   const [preferences, setPreferences] =
     useState<ArtDockPreferences>(DEFAULT_PREFERENCES);
   const [apps, setApps] = useState<RegistryApp[]>([]);
@@ -620,6 +637,11 @@ export function DashboardScreen() {
   const isAnotherInstallBusy =
     installProgress !== null && !isSelfArtDockApp(installProgress.appId);
 
+  const catalogSyncLabel = useMemo(
+    () => formatCatalogSyncLabel(syncState),
+    [syncState],
+  );
+
   const emptyStateCopy =
     activeFilter === 'updates'
       ? {
@@ -640,58 +662,83 @@ export function DashboardScreen() {
           };
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-      <FlatList
-        data={filteredApps}
-        extraData={{ installedApps, installProgress }}
-        keyExtractor={(item) => item.id}
-        renderItem={renderItem}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        ItemSeparatorComponent={CardSeparator}
-        refreshControl={
-          <RefreshControl
-            refreshing={syncState.status === 'syncing'}
-            onRefresh={() => {
-              void runSync(true);
-            }}
-            tintColor={COLORS.accent}
-            colors={[COLORS.accent]}
-            progressBackgroundColor={COLORS.card}
-          />
-        }
-        ListHeaderComponent={
-          <StationHeader
-            syncState={syncState}
-            activeFilter={activeFilter}
-            counts={filterCounts}
-            hasSelfUpdate={hasSelfUpdate}
-            onSelectFilter={handleSelectFilter}
-            onPressRefresh={() => {
-              void runSync(true);
-            }}
-            onPressSettings={() => setIsSettingsOpen(true)}
-          />
-        }
-        ListEmptyComponent={
-          <View style={styles.emptyCard}>
-            <Ionicons
-              name={emptyStateCopy.icon}
-              size={30}
-              color={COLORS.textMuted}
-            />
-            <Text style={styles.emptyTitle}>{emptyStateCopy.title}</Text>
-            <Text style={styles.emptySubtitle}>{emptyStateCopy.subtitle}</Text>
-          </View>
-        }
+    <View style={styles.screenRoot}>
+      <StationHeader
+        syncState={syncState}
+        activeFilter={activeFilter}
+        counts={filterCounts}
+        hasSelfUpdate={hasSelfUpdate}
+        onSelectFilter={handleSelectFilter}
+        onPressRefresh={() => {
+          void runSync(true);
+        }}
+        onPressSettings={() => setIsSettingsOpen(true)}
       />
 
-      {feedback ? (
-        <View
-          style={[
-            styles.feedbackBanner,
-            feedback.tone === 'warning' && styles.feedbackBannerWarning,
+      <View style={styles.darkBody}>
+        <FlatList
+          data={filteredApps}
+          extraData={{ installedApps, installProgress }}
+          keyExtractor={(item) => item.id}
+          renderItem={renderItem}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, SPACING.lg) + 76 },
           ]}
+          showsVerticalScrollIndicator={false}
+          ItemSeparatorComponent={CardSeparator}
+          refreshControl={
+            <RefreshControl
+              refreshing={syncState.status === 'syncing'}
+              onRefresh={() => {
+                void runSync(true);
+              }}
+              tintColor={COLORS.textOnDark}
+              colors={[COLORS.textOnDark]}
+              progressBackgroundColor={COLORS.darkSurface}
+            />
+          }
+          ListHeaderComponent={
+            <View style={styles.listHeader}>
+              <Text style={styles.listSectionTitle}>Daftar Aplikasi</Text>
+              <Text style={styles.listSyncTime} numberOfLines={1}>
+                {catalogSyncLabel}
+              </Text>
+            </View>
+          }
+          ListEmptyComponent={
+            <NeumorphicBox
+              tone="dark"
+              variant="raised"
+              borderRadius={RADII.lg}
+              style={styles.emptyCardOuter}
+              contentStyle={styles.emptyCard}
+            >
+              <Ionicons
+                name={emptyStateCopy.icon}
+                size={30}
+                color={COLORS.textOnDarkSecondary}
+              />
+              <Text style={styles.emptyTitle}>{emptyStateCopy.title}</Text>
+              <Text style={styles.emptySubtitle}>
+                {emptyStateCopy.subtitle}
+              </Text>
+            </NeumorphicBox>
+          }
+        />
+      </View>
+
+      {feedback ? (
+        <NeumorphicBox
+          tone={feedback.tone === 'warning' ? 'dark' : 'light'}
+          variant="raised"
+          borderRadius={RADII.lg}
+          borderColor={feedback.tone === 'warning' ? COLORS.danger : undefined}
+          style={[
+            styles.feedbackWrapper,
+            { bottom: Math.max(insets.bottom, SPACING.md) + SPACING.md },
+          ]}
+          contentStyle={styles.feedbackBanner}
         >
           <Ionicons
             name={
@@ -701,26 +748,35 @@ export function DashboardScreen() {
             }
             size={18}
             color={
-              feedback.tone === 'warning' ? COLORS.warningText : COLORS.accent
+              feedback.tone === 'warning' ? COLORS.danger : COLORS.textOnLight
             }
           />
-          <Text style={styles.feedbackText} numberOfLines={3}>
+          <Text
+            style={[
+              styles.feedbackText,
+              feedback.tone === 'warning' && styles.feedbackTextWarning,
+            ]}
+            numberOfLines={3}
+          >
             {feedback.message}
           </Text>
           {feedback.actionLabel && feedback.onPressAction ? (
-            <Pressable
+            <NeumorphicButton
               onPress={feedback.onPressAction}
-              style={({ pressed }) => [
-                styles.feedbackActionButton,
-                pressed && styles.pressed,
-              ]}
+              accessibilityLabel={feedback.actionLabel}
+              tone="dark"
+              variant="raised"
+              backgroundColor={COLORS.danger}
+              borderWidth={0}
+              borderRadius={RADII.pill}
+              contentStyle={styles.feedbackActionButton}
             >
               <Text style={styles.feedbackActionText}>
                 {feedback.actionLabel}
               </Text>
-            </Pressable>
+            </NeumorphicButton>
           ) : null}
-        </View>
+        </NeumorphicBox>
       ) : null}
 
       <AppDetailSheet
@@ -758,82 +814,97 @@ export function DashboardScreen() {
         onRefreshInstallPermission={refreshInstallPermission}
         onApkCacheCleared={handleApkCacheCleared}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
+  screenRoot: {
     flex: 1,
-    backgroundColor: COLORS.background,
+    backgroundColor: COLORS.canvasDark,
+  },
+  darkBody: {
+    flex: 1,
+    backgroundColor: COLORS.canvasDark,
+    borderTopLeftRadius: RADII.xl,
+    borderTopRightRadius: RADII.xl,
+    marginTop: -28,
+    overflow: 'hidden',
   },
   listContent: {
-    paddingHorizontal: SPACING.lg,
-    paddingTop: SPACING.md,
-    paddingBottom: 96,
+    flexGrow: 1,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.xl,
+  },
+  listHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  listSectionTitle: {
+    color: COLORS.textOnDark,
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  listSyncTime: {
+    color: COLORS.textOnDarkSecondary,
+    fontSize: 12,
+    fontWeight: '500',
   },
   cardSeparator: {
     height: SPACING.md,
   },
+  emptyCardOuter: {
+    marginTop: SPACING.md,
+  },
   emptyCard: {
-    backgroundColor: COLORS.card,
-    borderRadius: RADII.lg,
-    borderWidth: 1,
-    borderColor: COLORS.border,
     padding: SPACING.xxl,
     alignItems: 'center',
     gap: SPACING.sm,
   },
   emptyTitle: {
-    color: COLORS.textPrimary,
-    fontSize: 15,
+    color: COLORS.textOnDark,
+    fontSize: 16,
     fontWeight: '700',
   },
   emptySubtitle: {
-    color: COLORS.textSecondary,
+    color: COLORS.textOnDarkSecondary,
     fontSize: 13,
     textAlign: 'center',
     lineHeight: 19,
   },
-  feedbackBanner: {
+  feedbackWrapper: {
     position: 'absolute',
-    left: SPACING.lg,
-    right: SPACING.lg,
-    bottom: SPACING.xl,
+    left: SPACING.xl,
+    right: SPACING.xl,
+  },
+  feedbackBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: SPACING.sm,
-    backgroundColor: COLORS.cardElevated,
-    borderWidth: 1,
-    borderColor: COLORS.accentBorder,
-    borderRadius: RADII.md,
     paddingVertical: SPACING.md,
     paddingHorizontal: SPACING.lg,
   },
-  feedbackBannerWarning: {
-    borderColor: COLORS.warningBorder,
-  },
   feedbackText: {
-    color: COLORS.textPrimary,
+    color: COLORS.textOnLight,
     fontSize: 13,
     lineHeight: 18,
-    fontWeight: '500',
+    fontWeight: '600',
     flex: 1,
   },
+  feedbackTextWarning: {
+    color: COLORS.textOnDark,
+  },
   feedbackActionButton: {
-    backgroundColor: COLORS.warningSoft,
-    borderWidth: 1,
-    borderColor: COLORS.warningBorder,
-    borderRadius: RADII.sm,
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 6,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 7,
   },
   feedbackActionText: {
-    color: COLORS.warningText,
+    color: COLORS.textOnDark,
     fontSize: 12,
     fontWeight: '700',
-  },
-  pressed: {
-    opacity: 0.78,
   },
 });

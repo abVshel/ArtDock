@@ -19,13 +19,24 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
   - Validasi manifest (`sanitizeRegistryApp()` dan `parseAndNormalizeRegistry()` di `src/services/registryService.ts`) **dilarang** menggagalkan seluruh fetch menjadi status `Offline` hanya karena satu entri di `apps` tidak valid atau memakai `status` tak dikenal. Saring entri yang valid, catat `console.warn` untuk item yang dilewati, dan berikan fallback `status` ke `'stable'` serta fallback aman untuk field opsional (`iconUrl`, `description`, `changelog`, `whatsNew`).
 - **Self-Update ArtDock**:
   - Paket ArtDock sendiri (`com.artdock.station` dari `app.json`) dipisahkan ke `selfAppEntry` oleh `partitionRegistryApps()` (`src/services/registryService.ts`), disembunyikan dari daftar `AppCard` utama di `DashboardScreen.tsx`, serta tidak ikut dihitung pada badge angka tab filter (`Semua`, `Terpasang`, `Update`).
-  - Deteksi ketersediaan pembaruan ArtDock membandingkan `fetchSelfInstalledRecord()` terhadap `selfAppEntry.buildNumber` secara numerik melalui `hasSelfAppUpdate()` / `resolveAppAction()`, dan ditandai dengan dot badge aksen pada tombol ikon Settings di `StationHeader.tsx` (`hasSelfUpdate`).
+- **Deteksi & Kontrol Self-Update**:
+  - Deteksi ketersediaan pembaruan ArtDock membandingkan `fetchSelfInstalledRecord()` terhadap `selfAppEntry.buildNumber` secara numerik melalui `hasSelfAppUpdate()` / `resolveAppAction()`, dan ditandai dengan dot badge gelap (`#111317`) pada tombol ikon Settings di `StationHeader.tsx` (`hasSelfUpdate`).
   - Kontrol pembaruan ArtDock dikelola di dalam kartu `"Pembaruan ArtDock"` pada `SettingsModal.tsx` (menampilkan versi terpasang `vX.Y.Z • Build N`, subjudul `"Versi terbaru terpasang."` bila mutakhir, atau target versi terbaru dengan tombol `"Perbarui ke vX.Y.Z"` beserta progres unduh dan peluncuran installer APK langsung dari dalam modal).
 
 ---
 
-## 2. Standar UI/UX & Copywriting Siap Demo
+## 2. Standar Tema Visual & Copywriting Siap Demo
 
+- **Tema Wajib "Crisp Editorial Monochrome" (`src/theme/theme.ts` & `src/components/Neumorphic.tsx`)**:
+  - Gunakan permukaan datar presisi (*Crisp Flat Surface*) dua zona monokrom yang bersih tanpa layer shadow ganda/bertumpuk, tanpa gradien, dan tanpa warna neon/cyan/biru/ungu:
+    - Zona Terang (`StationHeader` & header sheet): `#F4F5F7`, permukaan kartu/pill aktif `#FFFFFF` dengan border `1px` `#E2E5EB` (`elevation: 1`), wadah track filter `#E6E9EF`, teks `#111317` & `#646B78`.
+    - Zona Gelap (wadah katalog utama, kartu aplikasi, & isi sheet): `#111317`, permukaan kartu `#1A1D24` dengan border `1px` `rgba(255, 255, 255, 0.08)`, surface pasif `#232730`, track switch nonaktif `#1E222B`, teks `#F4F5F7` & `#8B93A1`.
+    - Status offline/bahaya: `#C94A4A`.
+  - Gunakan `<NeumorphicBox />` (`FLAT_SURFACES` tunggal tanpa backplate berlapis) dan `<NeumorphicButton />` (`src/components/Neumorphic.tsx`) beranimasi scale `0.97` (`PRESS_SCALE`) saat ditekan.
+  - Terapkan split layout melengkung simetris tanpa garis tepi tambahan (`StationHeader.tsx` `#F4F5F7` dengan `<ArtDockLogo />` vektor monokrom `#111317`/`#F4F5F7`, tombol ikon bundar `#FFFFFF` berborder `1px` `#E2E5EB`, wadah tab `#E6E9EF` tunggal dengan indikator `#FFFFFF` tunggal, mengalir mulus via overlap ke wadah `#111317` bersudut `borderTopLeftRadius: 32`, `borderTopRightRadius: 32` berheader `"Daftar Aplikasi"` di `DashboardScreen.tsx`).
+  - Pada `AppCard.tsx`, gunakan satu kontainer `#1A1D24` (`borderRadius: 20`, border `1px` `rgba(255,255,255,0.08)`), wadah ikon `#111317`, dan tombol aksi `Install`/`Update` pil solid terang `#F4F5F7` berteks `#111317` (`Buka` memakai `#232730` berteks `#F4F5F7`).
+  - Pada `AppDetailSheet.tsx` & `SettingsModal.tsx`, area atas `#F4F5F7` mengalir mulus via overlap ke panel `#111317` (`borderTopLeftRadius: 32`, `borderTopRightRadius: 32`) berisi kelompok `#1A1D24`, switch pil berjalur `#F4F5F7` / knop `#111317` saat ON (jalur `#1E222B` / knop `#7A8494` saat OFF), dan tombol CTA pil solid `#F4F5F7` berteks `#111317`.
+  - Gunakan `FONTS.mono` hanya untuk nilai `Paket` pada kartu metadata.
 - **Bebas Duplikasi Informasi**:
   - Jangan menampilkan informasi yang sama lebih dari satu kali dalam satu tampilan atau sheet.
   - Pada `src/components/AppDetailSheet.tsx`, judul sheet hanya menampilkan ikon dan nama aplikasi (tanpa subjudul `Tersedia:` / `Terpasang:`), karena informasi versi sudah tersedia di kartu metadata bagian bawah.
