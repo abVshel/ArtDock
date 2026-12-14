@@ -1,0 +1,7 @@
+{
+  "name": "android-package-bridge",
+  "version": "1.0.0",
+  "description": "Native Android bridge for querying installed packages and launching apps.",
+  "main": "src/index.ts",
+  "private": true
+}

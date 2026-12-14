@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "registryName": "ArtDock Official Station Registry",
+  "sourceRepo": "your-github-username/artdock-registry",
+  "lastUpdated": "2026-12-14T09:00:00Z",
+  "apps": [
+    {
+      "id": "com.jejak.app",
+      "name": "Jejak",
+      "description": "Aplikasi jurnal sosial retro-pixel untuk mencatat momen harian, check-in lokasi, dan berbagi kartu piksel bersama lingkaran terdekat.",
+      "version": "0.9.4",
+      "buildNumber": 24,
+      "status": "development",
+      "repoUrl": "https://github.com/your-github-username/jejak-android",
+      "apkUrl": "https://github.com/your-github-username/jejak-android/releases/download/v0.9.4-b24/com.jejak.app-v0.9.4-b24.apk",
+      "iconUrl": "https://raw.githubusercontent.com/your-github-username/artdock-registry/main/icons/jejak.png",
+      "changelog": "• Menambahkan editor stiker retro-pixel 16x16 untuk entri jurnal baru.\n• Optimasi sinkronisasi timeline offline-first saat jaringan seluler lemah.\n• Perbaikan layout kartu check-in pada layar Android dengan rasio tinggi.",
+      "updatedAt": "2026-12-12T14:30:00Z"
+    },
+    {
+      "id": "com.artdock.wpaanalyzer",
+      "name": "WPA Analyzer",
+      "description": "Utilitas analisis jaringan WiFi untuk memantau spektrum kanal 2.4/5 GHz, kekuatan sinyal RSSI real-time, dan audit keamanan WPA2/WPA3.",
+      "version": "1.4.0",
+      "buildNumber": 12,
+      "status": "stable",
+      "repoUrl": "https://github.com/your-github-username/wpa-analyzer",
+      "apkUrl": "https://github.com/your-github-username/wpa-analyzer/releases/download/v1.4.0-b12/com.artdock.wpaanalyzer-v1.4.0-b12.apk",
+      "iconUrl": "https://raw.githubusercontent.com/your-github-username/artdock-registry/main/icons/wpa-analyzer.png",
+      "changelog": "• Dukungan penuh deteksi kanal 6 GHz dan indikator interferensi tetangga.\n• Penambahan modul audit protokol WPA3-SAE serta peringatan enkripsi lemah.\n• Fitur ekspor grafik RSSI dan tabel BSSID ke berkas CSV/JSON.",
+      "updatedAt": "2026-12-10T09:15:00Z"
+    }
+  ]
+}

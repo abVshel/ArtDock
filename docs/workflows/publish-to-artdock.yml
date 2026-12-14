@@ -1,0 +1,263 @@
+# ==============================================================================
+# ArtDock Auto-Publish Workflow Template
+# ==============================================================================
+# Salin file ini ke `.github/workflows/publish-to-artdock.yml` pada repository
+# aplikasi target Anda (mis. Jejak atau WPA Analyzer).
+#
+# Secrets yang WAJIB ditambahkan di GitHub Repository Settings -> Secrets -> Actions:
+# 1. EXPO_TOKEN
+#    Token akses Expo/EAS dari https://expo.dev/accounts/[user]/settings/access-tokens
+# 2. REGISTRY_REPO_TOKEN
+#    GitHub Fine-Grained Personal Access Token (PAT) dengan izin:
+#    - Repository access: Only select repositories -> <username>/artdock-registry
+#    - Permissions: Contents (Read and write)
+#
+# Prasyarat di repo target:
+# - `eas.json` memiliki profil `preview` (atau ubah `EAS_PROFILE` di bawah) yang
+#   menghasilkan `.apk` (`"android": { "buildType": "apk" }`).
+# - `app.json` memiliki `expo.name`, `expo.version`, `expo.android.package`,
+#   dan `expo.android.versionCode`.
+# ==============================================================================
+
+name: Publish APK to ArtDock
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      status:
+        description: 'Channel rilis pada ArtDock'
+        required: true
+        default: 'development'
+        type: choice
+        options:
+          - development
+          - beta
+          - stable
+      build_mode:
+        description: 'Mode build EAS (cloud atau local runner)'
+        required: true
+        default: 'cloud'
+        type: choice
+        options:
+          - cloud
+          - local
+      changelog:
+        description: 'Catatan rilis singkat (opsional)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  # Sesuaikan variabel di bawah dengan repository pusat artdock-registry Anda
+  REGISTRY_REPO: ${{ github.repository_owner }}/artdock-registry
+  REGISTRY_FILE: artdock-registry.json
+  REGISTRY_BRANCH: main
+  EAS_PROFILE: preview
+  APP_DESCRIPTION: 'Aplikasi Android terhubung ke ArtDock Station.'
+  APP_ICON_URL: https://raw.githubusercontent.com/${{ github.repository_owner }}/artdock-registry/main/icons/default.png
+
+jobs:
+  build-and-publish:
+    name: Build APK & Update ArtDock Registry
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout target app repository
+        uses: actions/checkout@v4
+        with:
+          path: app-repo
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: app-repo/package-lock.json
+
+      - name: Install app dependencies
+        working-directory: app-repo
+        run: npm ci
+
+      - name: Setup Java & Android SDK (needed for local EAS build)
+        if: ${{ inputs.build_mode == 'local' }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Extract app metadata from app.json
+        id: meta
+        working-directory: app-repo
+        run: |
+          node -e '
+            const fs = require("fs");
+            const appJson = JSON.parse(fs.readFileSync("app.json", "utf8"));
+            const expo = appJson.expo || {};
+            const id = expo.android && expo.android.package;
+            if (!id) {
+              throw new Error("expo.android.package wajib diisi di app.json");
+            }
+            const name = expo.name || id;
+            const version = expo.version || "1.0.0";
+            const buildNumber = Number((expo.android && expo.android.versionCode) || 1);
+            const tag = `v${version}-b${buildNumber}`;
+            const apkFile = `${id}-v${version}-b${buildNumber}.apk`;
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, `app_id=${id}\n`);
+            fs.appendFileSync(out, `app_name=${name}\n`);
+            fs.appendFileSync(out, `version=${version}\n`);
+            fs.appendFileSync(out, `build_number=${buildNumber}\n`);
+            fs.appendFileSync(out, `release_tag=${tag}\n`);
+            fs.appendFileSync(out, `apk_filename=${apkFile}\n`);
+          '
+
+      - name: Build Android APK via EAS Cloud
+        if: ${{ inputs.build_mode != 'local' }}
+        working-directory: app-repo
+        env:
+          APK_FILENAME: ${{ steps.meta.outputs.apk_filename }}
+        run: |
+          eas build --platform android --profile "$EAS_PROFILE" --non-interactive --wait --json > eas-build-result.json
+          APK_DOWNLOAD_URL=$(node -e '
+            const data = JSON.parse(require("fs").readFileSync("eas-build-result.json", "utf8"));
+            const item = Array.isArray(data) ? data[0] : data;
+            const url = item && item.artifacts && item.artifacts.buildUrl;
+            if (!url) throw new Error("artifacts.buildUrl tidak ditemukan dari output EAS");
+            process.stdout.write(url);
+          ')
+          curl -fSL "$APK_DOWNLOAD_URL" -o "../$APK_FILENAME"
+
+      - name: Build Android APK via EAS Local
+        if: ${{ inputs.build_mode == 'local' }}
+        working-directory: app-repo
+        env:
+          APK_FILENAME: ${{ steps.meta.outputs.apk_filename }}
+        run: |
+          eas build --platform android --profile "$EAS_PROFILE" --local --non-interactive --output "../$APK_FILENAME"
+
+      - name: Generate changelog text
+        id: notes
+        working-directory: app-repo
+        env:
+          MANUAL_CHANGELOG: ${{ inputs.changelog }}
+        run: |
+          node -e '
+            const { execSync } = require("child_process");
+            const fs = require("fs");
+            let changelog = (process.env.MANUAL_CHANGELOG || "").trim();
+            if (!changelog) {
+              try {
+                changelog = execSync("git log -n 5 --pretty=format:\"• %s\"", { encoding: "utf8" }).trim();
+              } catch {
+                changelog = "• Pembaruan rilis otomatis melalui GitHub Actions.";
+              }
+            }
+            fs.writeFileSync("../release-notes.txt", changelog);
+          '
+
+      - name: Create GitHub Release and upload APK
+        id: release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: ${{ steps.meta.outputs.app_name }} ${{ steps.meta.outputs.release_tag }}
+          body_path: release-notes.txt
+          files: ${{ steps.meta.outputs.apk_filename }}
+          prerelease: ${{ (inputs.status || 'development') != 'stable' }}
+
+      - name: Checkout central artdock-registry repository
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REGISTRY_REPO }}
+          ref: ${{ env.REGISTRY_BRANCH }}
+          token: ${{ secrets.REGISTRY_REPO_TOKEN }}
+          path: registry-repo
+
+      - name: Update artdock-registry.json
+        env:
+          APP_ID: ${{ steps.meta.outputs.app_id }}
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          APP_BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          APP_STATUS: ${{ inputs.status || 'development' }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          APK_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ steps.meta.outputs.release_tag }}/${{ steps.meta.outputs.apk_filename }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+
+            const registryPath = path.join("registry-repo", process.env.REGISTRY_FILE);
+            const now = new Date().toISOString();
+            const changelog = fs.readFileSync("release-notes.txt", "utf8").trim();
+
+            let registry = {
+              schemaVersion: 1,
+              registryName: "ArtDock Official Station Registry",
+              sourceRepo: process.env.REGISTRY_REPO,
+              lastUpdated: now,
+              apps: [],
+            };
+
+            if (fs.existsSync(registryPath)) {
+              registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
+              if (!Array.isArray(registry.apps)) {
+                registry.apps = [];
+              }
+            }
+
+            const existingIndex = registry.apps.findIndex((item) => item.id === process.env.APP_ID);
+            const previous = existingIndex >= 0 ? registry.apps[existingIndex] : {};
+
+            const updatedEntry = {
+              id: process.env.APP_ID,
+              name: process.env.APP_NAME,
+              description: previous.description || process.env.APP_DESCRIPTION,
+              version: process.env.APP_VERSION,
+              buildNumber: Number(process.env.APP_BUILD_NUMBER),
+              status: process.env.APP_STATUS,
+              repoUrl: process.env.REPO_URL,
+              apkUrl: process.env.APK_URL,
+              iconUrl: previous.iconUrl || process.env.APP_ICON_URL,
+              changelog,
+              updatedAt: now,
+            };
+
+            if (existingIndex >= 0) {
+              registry.apps[existingIndex] = updatedEntry;
+            } else {
+              registry.apps.push(updatedEntry);
+            }
+
+            registry.lastUpdated = now;
+            fs.writeFileSync(registryPath, JSON.stringify(registry, null, 2) + "\n", "utf8");
+          '
+
+      - name: Commit and push updated artdock-registry.json
+        working-directory: registry-repo
+        env:
+          APP_NAME: ${{ steps.meta.outputs.app_name }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          git config user.name "artdock-bot"
+          git config user.email "artdock-bot@users.noreply.github.com"
+          git add "${{ env.REGISTRY_FILE }}"
+          if git diff --cached --quiet; then
+            echo "No changes to artdock-registry.json"
+          else
+            git commit -m "chore(registry): update ${APP_NAME} to ${RELEASE_TAG}"
+            git push origin "${{ env.REGISTRY_BRANCH }}"
+          fi

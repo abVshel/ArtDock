@@ -1,0 +1,609 @@
+import { Ionicons } from '@expo/vector-icons';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AppState,
+  FlatList,
+  Pressable,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { AppCard } from '../components/AppCard';
+import { AppDetailSheet } from '../components/AppDetailSheet';
+import { SettingsModal } from '../components/SettingsModal';
+import { StationHeader } from '../components/StationHeader';
+import { COLORS, RADII, SPACING } from '../constants/theme';
+import {
+  canRequestPackageInstalls,
+  isNativePackageBridgeAvailable,
+  launchApp,
+} from '../services/androidPackageBridge';
+import {
+  ApkInstallError,
+  downloadAndInstallApk,
+  formatBytes,
+  openUnknownAppsSettings,
+} from '../services/apkInstallerService';
+import {
+  fetchInstalledAppsMap,
+  loadInitialRegistry,
+  openExternalUrl,
+  resolveAppAction,
+  syncRegistryManifest,
+} from '../services/registryService';
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences,
+} from '../services/storageService';
+import type {
+  AppFilterTab,
+  AppInstallAction,
+  AppInstallProgress,
+  ArtDockPreferences,
+  InstalledAppsMap,
+  RegistryApp,
+  RegistrySyncState,
+} from '../types/registry';
+
+interface FeedbackBannerState {
+  message: string;
+  tone: 'accent' | 'warning';
+  actionLabel?: string;
+  onPressAction?: () => void;
+}
+
+function CardSeparator() {
+  return <View style={styles.cardSeparator} />;
+}
+
+/**
+ * Main ArtDock consumer dashboard with automatic background sync,
+ * segmented filter pills, sleek app cards, and app detail sheet.
+ */
+export function DashboardScreen() {
+  const [preferences, setPreferences] =
+    useState<ArtDockPreferences>(DEFAULT_PREFERENCES);
+  const [apps, setApps] = useState<RegistryApp[]>([]);
+  const [installedApps, setInstalledApps] = useState<InstalledAppsMap>({});
+  const [activeFilter, setActiveFilter] = useState<AppFilterTab>('all');
+  const [installPermissionGranted, setInstallPermissionGranted] = useState<
+    boolean | null
+  >(null);
+  const [syncState, setSyncState] = useState<RegistrySyncState>({
+    status: 'idle',
+    lastSyncedAt: null,
+  });
+  const [installProgress, setInstallProgress] =
+    useState<AppInstallProgress | null>(null);
+  const [selectedDetailApp, setSelectedDetailApp] =
+    useState<RegistryApp | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackBannerState | null>(null);
+
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rescanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const appsRef = useRef<RegistryApp[]>(apps);
+  const preferencesRef = useRef<ArtDockPreferences>(preferences);
+  const isSyncingRef = useRef(false);
+  const installedCheckSeqRef = useRef(0);
+  const nativeBridgeAvailable = isNativePackageBridgeAvailable();
+
+  useEffect(() => {
+    appsRef.current = apps;
+  }, [apps]);
+
+  useEffect(() => {
+    preferencesRef.current = preferences;
+  }, [preferences]);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+      if (rescanTimerRef.current) {
+        clearTimeout(rescanTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showFeedback = useCallback(
+    (
+      message: string,
+      tone: FeedbackBannerState['tone'] = 'accent',
+      options?: Pick<FeedbackBannerState, 'actionLabel' | 'onPressAction'>,
+    ) => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+      setFeedback({
+        message,
+        tone,
+        actionLabel: options?.actionLabel,
+        onPressAction: options?.onPressAction,
+      });
+      feedbackTimerRef.current = setTimeout(() => {
+        setFeedback(null);
+      }, 4200);
+    },
+    [],
+  );
+
+  const refreshInstalledApps = useCallback(async (targetApps: RegistryApp[]) => {
+    const seq = ++installedCheckSeqRef.current;
+    const nextMap = await fetchInstalledAppsMap(targetApps);
+    if (seq === installedCheckSeqRef.current) {
+      setInstalledApps(nextMap);
+    }
+  }, []);
+
+  const refreshInstallPermission = useCallback(async () => {
+    const granted = await canRequestPackageInstalls();
+    setInstallPermissionGranted(granted);
+  }, []);
+
+  const runSync = useCallback(
+    async (showNoticeBanner: boolean) => {
+      if (isSyncingRef.current) {
+        return;
+      }
+      isSyncingRef.current = true;
+      setSyncState((prev) => ({
+        ...prev,
+        status: 'syncing',
+        errorMessage: undefined,
+      }));
+
+      try {
+        const result = await syncRegistryManifest();
+        setApps(result.registry.apps);
+        await refreshInstalledApps(result.registry.apps);
+
+        setSyncState({
+          status: result.status,
+          lastSyncedAt: result.lastSyncedAt,
+          errorMessage: result.errorMessage,
+        });
+
+        if (showNoticeBanner && result.noticeMessage) {
+          showFeedback(
+            result.noticeMessage,
+            result.status === 'offline' ? 'warning' : 'accent',
+          );
+        }
+      } finally {
+        isSyncingRef.current = false;
+      }
+    },
+    [refreshInstalledApps, showFeedback],
+  );
+
+  // Hydrate preferences and cached apps immediately on mount, then auto-sync if enabled.
+  useEffect(() => {
+    let cancelled = false;
+
+    async function bootstrap() {
+      const [loadedPrefs, initial] = await Promise.all([
+        loadPreferences(),
+        loadInitialRegistry(),
+      ]);
+      if (cancelled) {
+        return;
+      }
+
+      setPreferences(loadedPrefs);
+      preferencesRef.current = loadedPrefs;
+
+      setApps(initial.registry.apps);
+      void refreshInstalledApps(initial.registry.apps);
+      void refreshInstallPermission();
+
+      setSyncState({
+        status: initial.status,
+        lastSyncedAt: initial.lastSyncedAt,
+      });
+
+      if (loadedPrefs.autoCheckUpdatesOnLaunch) {
+        await runSync(false);
+      }
+    }
+
+    void bootstrap();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshInstallPermission, refreshInstalledApps, runSync]);
+
+  // Re-check installed apps, permissions, and background updates when returning to foreground.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void refreshInstalledApps(appsRef.current);
+        void refreshInstallPermission();
+
+        if (rescanTimerRef.current) {
+          clearTimeout(rescanTimerRef.current);
+        }
+        rescanTimerRef.current = setTimeout(() => {
+          void refreshInstalledApps(appsRef.current);
+        }, 1000);
+
+        if (preferencesRef.current.autoCheckUpdatesOnLaunch) {
+          void runSync(false);
+        }
+      }
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [refreshInstallPermission, refreshInstalledApps, runSync]);
+
+  const filterCounts = useMemo(() => {
+    let installed = 0;
+    let updates = 0;
+    for (const app of apps) {
+      const action = resolveAppAction(app, installedApps);
+      if (installedApps[app.id]) {
+        installed += 1;
+      }
+      if (action === 'update') {
+        updates += 1;
+      }
+    }
+    return {
+      all: apps.length,
+      installed,
+      updates,
+    };
+  }, [apps, installedApps]);
+
+  const filteredApps = useMemo(() => {
+    if (activeFilter === 'installed') {
+      return apps.filter((app) => Boolean(installedApps[app.id]));
+    }
+    if (activeFilter === 'updates') {
+      return apps.filter(
+        (app) => resolveAppAction(app, installedApps) === 'update',
+      );
+    }
+    return apps;
+  }, [activeFilter, apps, installedApps]);
+
+  const handleToggleAutoCheckUpdates = useCallback(
+    async (enabled: boolean) => {
+      const updated = await savePreferences({
+        ...preferencesRef.current,
+        autoCheckUpdatesOnLaunch: enabled,
+      });
+      setPreferences(updated);
+      preferencesRef.current = updated;
+    },
+    [],
+  );
+
+  const handleApkCacheCleared = useCallback(
+    (deletedCount: number, freedBytes: number) => {
+      if (deletedCount > 0) {
+        showFeedback(
+          `Membersihkan ${deletedCount} file APK (${formatBytes(freedBytes)}).`,
+        );
+      } else {
+        showFeedback('Cache unduhan APK sudah bersih.');
+      }
+    },
+    [showFeedback],
+  );
+
+  const handleAppAction = useCallback(
+    async (app: RegistryApp, action: AppInstallAction) => {
+      if (action === 'open') {
+        const launched = await launchApp(app.id);
+        if (!launched) {
+          showFeedback(
+            nativeBridgeAvailable
+              ? `Gagal membuka ${app.name}. Pastikan aplikasi masih terpasang.`
+              : 'Peluncuran aplikasi memerlukan build native Android.',
+            'warning',
+          );
+        }
+        return;
+      }
+
+      setInstallProgress({
+        appId: app.id,
+        phase: 'downloading',
+        progress: 0,
+      });
+
+      try {
+        await downloadAndInstallApk(
+          app,
+          (progress) => {
+            setInstallProgress((prev) =>
+              prev && prev.appId === app.id
+                ? { ...prev, phase: 'downloading', progress }
+                : prev,
+            );
+          },
+          () => {
+            setInstallProgress({
+              appId: app.id,
+              phase: 'installing',
+              progress: 1,
+            });
+          },
+        );
+
+        await refreshInstalledApps(appsRef.current);
+      } catch (error) {
+        if (error instanceof ApkInstallError && error.code === 'PERMISSION_DENIED') {
+          showFeedback(error.message, 'warning', {
+            actionLabel: 'Izinkan',
+            onPressAction: () => {
+              void openUnknownAppsSettings();
+            },
+          });
+        } else {
+          const message =
+            error instanceof Error
+              ? error.message
+              : `Gagal memasang ${app.name}.`;
+          showFeedback(message, 'warning');
+        }
+      } finally {
+        setInstallProgress(null);
+      }
+    },
+    [nativeBridgeAvailable, refreshInstalledApps, showFeedback],
+  );
+
+  const handleOpenRepo = useCallback(
+    async (app: RegistryApp) => {
+      const opened = await openExternalUrl(app.repoUrl);
+      if (!opened) {
+        showFeedback(`Tidak dapat membuka tautan ${app.repoUrl}`, 'warning');
+      }
+    },
+    [showFeedback],
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: RegistryApp }) => {
+      const action = resolveAppAction(item, installedApps);
+      const cardProgress =
+        installProgress && installProgress.appId === item.id
+          ? installProgress
+          : null;
+
+      return (
+        <AppCard
+          app={item}
+          action={action}
+          installProgress={cardProgress}
+          isAnyBusy={installProgress !== null}
+          onPressCard={setSelectedDetailApp}
+          onPressAction={handleAppAction}
+        />
+      );
+    },
+    [handleAppAction, installProgress, installedApps],
+  );
+
+  const selectedDetailProgress =
+    selectedDetailApp &&
+    installProgress &&
+    installProgress.appId === selectedDetailApp.id
+      ? installProgress
+      : null;
+
+  const emptyStateCopy =
+    activeFilter === 'updates'
+      ? {
+          icon: 'checkmark-done-circle-outline' as const,
+          title: 'Semua Aplikasi Mutakhir',
+          subtitle: 'Tidak ada pembaruan tertunda saat ini.',
+        }
+      : activeFilter === 'installed'
+        ? {
+            icon: 'apps-outline' as const,
+            title: 'Belum Ada Aplikasi Terpasang',
+            subtitle:
+              'Pasang aplikasi dari tab Semua untuk mengelolanya di sini.',
+          }
+        : {
+            icon: 'cloud-offline-outline' as const,
+            title: 'Daftar Aplikasi Kosong',
+            subtitle: 'Tarik layar ke bawah atau tekan segarkan untuk memuat ulang.',
+          };
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <FlatList
+        data={filteredApps}
+        keyExtractor={(item) => item.id}
+        renderItem={renderItem}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        ItemSeparatorComponent={CardSeparator}
+        refreshControl={
+          <RefreshControl
+            refreshing={syncState.status === 'syncing'}
+            onRefresh={() => {
+              void runSync(true);
+            }}
+            tintColor={COLORS.accent}
+            colors={[COLORS.accent]}
+            progressBackgroundColor={COLORS.card}
+          />
+        }
+        ListHeaderComponent={
+          <StationHeader
+            syncState={syncState}
+            activeFilter={activeFilter}
+            counts={filterCounts}
+            onSelectFilter={setActiveFilter}
+            onPressRefresh={() => {
+              void runSync(true);
+            }}
+            onPressSettings={() => setIsSettingsOpen(true)}
+          />
+        }
+        ListEmptyComponent={
+          <View style={styles.emptyCard}>
+            <Ionicons
+              name={emptyStateCopy.icon}
+              size={30}
+              color={COLORS.textMuted}
+            />
+            <Text style={styles.emptyTitle}>{emptyStateCopy.title}</Text>
+            <Text style={styles.emptySubtitle}>{emptyStateCopy.subtitle}</Text>
+          </View>
+        }
+      />
+
+      {feedback ? (
+        <View
+          style={[
+            styles.feedbackBanner,
+            feedback.tone === 'warning' && styles.feedbackBannerWarning,
+          ]}
+        >
+          <Ionicons
+            name={
+              feedback.tone === 'warning'
+                ? 'alert-circle-outline'
+                : 'checkmark-circle-outline'
+            }
+            size={18}
+            color={
+              feedback.tone === 'warning' ? COLORS.warningText : COLORS.accent
+            }
+          />
+          <Text style={styles.feedbackText} numberOfLines={3}>
+            {feedback.message}
+          </Text>
+          {feedback.actionLabel && feedback.onPressAction ? (
+            <Pressable
+              onPress={feedback.onPressAction}
+              style={({ pressed }) => [
+                styles.feedbackActionButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text style={styles.feedbackActionText}>
+                {feedback.actionLabel}
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      <AppDetailSheet
+        app={selectedDetailApp}
+        action={
+          selectedDetailApp
+            ? resolveAppAction(selectedDetailApp, installedApps)
+            : 'install'
+        }
+        installedRecord={
+          selectedDetailApp ? installedApps[selectedDetailApp.id] : undefined
+        }
+        installProgress={selectedDetailProgress}
+        onClose={() => setSelectedDetailApp(null)}
+        onPressAction={handleAppAction}
+        onPressRepo={handleOpenRepo}
+      />
+
+      <SettingsModal
+        visible={isSettingsOpen}
+        preferences={preferences}
+        installPermissionGranted={installPermissionGranted}
+        onClose={() => setIsSettingsOpen(false)}
+        onToggleAutoCheckUpdates={handleToggleAutoCheckUpdates}
+        onRefreshInstallPermission={refreshInstallPermission}
+        onApkCacheCleared={handleApkCacheCleared}
+      />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: COLORS.background,
+  },
+  listContent: {
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
+    paddingBottom: 96,
+  },
+  cardSeparator: {
+    height: SPACING.md,
+  },
+  emptyCard: {
+    backgroundColor: COLORS.card,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.xxl,
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  emptyTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  emptySubtitle: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  feedbackBanner: {
+    position: 'absolute',
+    left: SPACING.lg,
+    right: SPACING.lg,
+    bottom: SPACING.xl,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.cardElevated,
+    borderWidth: 1,
+    borderColor: COLORS.accentBorder,
+    borderRadius: RADII.md,
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+  },
+  feedbackBannerWarning: {
+    borderColor: COLORS.warningBorder,
+  },
+  feedbackText: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '500',
+    flex: 1,
+  },
+  feedbackActionButton: {
+    backgroundColor: COLORS.warningSoft,
+    borderWidth: 1,
+    borderColor: COLORS.warningBorder,
+    borderRadius: RADII.sm,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 6,
+  },
+  feedbackActionText: {
+    color: COLORS.warningText,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pressed: {
+    opacity: 0.78,
+  },
+});
