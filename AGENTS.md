@@ -1,0 +1,62 @@
+# AGENTS.md — Aturan Pengembangan ArtDock
+
+Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **wajib dipatuhi** setiap kali memodifikasi kode pada repositori **ArtDock**.
+
+---
+
+## 1. Infrastruktur Registry & Kompatibilitas
+
+- **Endpoint Registry Terkunci**:
+  - URL produksi utama berada di:
+    `https://raw.githubusercontent.com/abVshel/artdock-registry/main/artdock-registry.json`
+  - Konstanta `REGISTRY_URL` di `src/services/storageService.ts` bersifat tetap (tanpa input URL manual dari pengguna), disertai penyimpanan cache lokal di `artdock-registry-cache.json` dan parameter anti-cache `?t=${Date.now()}`.
+- **Deteksi Paket & Perbandingan Versi**:
+  - Deteksi aplikasi terpasang nyata dilakukan melalui native module `AndroidPackageBridgeModule` (`modules/android-package-bridge/android/src/main/java/expo/modules/androidpackagebridge/AndroidPackageBridgeModule.kt`) yang membaca `PackageInfoCompat.getLongVersionCode(packageInfo)` dan `packageInfo.versionName`.
+  - Perbandingan status tombol (`Install` vs `Update` vs `Buka`) di `resolveAppAction()` (`src/services/registryService.ts`) wajib membandingkan `installedVersionCode` vs `app.buildNumber` secara numerik (`installedVersionCode < targetBuildNumber`), **bukan** membandingkan string versi semantik.
+  - Jangan pernah mengganti `versionCode` yang valid dengan nilai default `0` atau `-1`.
+- **Toleransi Skema & Validasi Parsial**:
+  - Nilai `status` rilis standar adalah `'stable'` (`AppStatus = 'development' | 'beta' | 'stable' | 'production'`).
+  - Validasi manifest (`sanitizeRegistryApp()` dan `parseAndNormalizeRegistry()` di `src/services/registryService.ts`) **dilarang** menggagalkan seluruh fetch menjadi status `Offline` hanya karena satu entri di `apps` tidak valid atau memakai `status` tak dikenal. Saring entri yang valid, catat `console.warn` untuk item yang dilewati, dan berikan fallback `status` ke `'stable'` serta fallback aman untuk field opsional (`iconUrl`, `description`, `changelog`, `whatsNew`).
+- **Self-Update ArtDock**:
+  - Paket ArtDock sendiri (`com.artdock.station` dari `app.json`) tetap ditampilkan normal di daftar.
+  - Saat `action === 'open'`, tombol aksi untuk paket ArtDock wajib menampilkan `"Terpasang"` (`disabled`) di `AppCard.tsx` dan `AppDetailSheet.tsx` agar tidak membuka ulang dirinya sendiri secara melingkar. Saat `action === 'update'`, tombol `"Update"` tetap aktif untuk mengunduh dan memicu installer pembaruan.
+
+---
+
+## 2. Standar UI/UX & Copywriting Siap Demo
+
+- **Bebas Duplikasi Informasi**:
+  - Jangan menampilkan informasi yang sama lebih dari satu kali dalam satu tampilan atau sheet.
+  - Pada `src/components/AppDetailSheet.tsx`, judul sheet hanya menampilkan ikon dan nama aplikasi (tanpa subjudul `Tersedia:` / `Terpasang:`), karena informasi versi sudah tersedia di kartu metadata bagian bawah.
+- **Tanpa Teks Teknis Mentah di UI**:
+  - Jangan pernah menampilkan section log commit mentah (`CATATAN RILIS` / `changelog` mentah) atau prefix teknis (`feat:`, `fix:`, `chore(release):`, `bump version`, `update workflow`, `merge branch`, `ci:`, `build:`) di antarmuka pengguna.
+  - Seluruh ringkasan fitur baru untuk bagian **"APA YANG BARU?"** wajib melalui `extractWhatsNewItems()` di `src/services/registryService.ts`, dengan fallback ramah pengguna:
+    `Pembaruan stabilitas dan peningkatan performa aplikasi ${app.name} ${app.version}.`
+- **Badge Status Minimalis**:
+  - Sembunyikan badge status teknis (`DEVELOPMENT`, `STABLE`, `PRODUCTION`) dari samping judul di `AppDetailSheet.tsx`. Tampilkan badge ringan hanya apabila `status === 'beta'`.
+- **Animasi, Label, & Format Metadata**:
+  - Gunakan animasi native halus (`Animated.spring` dan `Animated.timing` dengan `useNativeDriver: true`) untuk indikator tab filter (`StationHeader.tsx`) dan bottom sheet (`AppDetailSheet.tsx`), serta `LayoutAnimation` saat filter berubah di `DashboardScreen.tsx`.
+  - Jaga teks tetap ringkas dan ramah pengguna:
+    - Deskripsi di `AppCard.tsx` maksimal 2 baris (`numberOfLines={2}`).
+    - Status sinkronisasi singkat (`Terhubung • Baru saja`, `5m lalu`, `2j lalu`) disertai pesan diagnostik ringkas bila offline.
+    - Format versi pada kartu metadata: `vX.Y.Z • Build N` (atau `Belum terpasang`).
+    - Gunakan label singkat **`Paket`** (bukan `Package ID`) dengan nilai monospace.
+  - Untuk `Image` ikon pada `AppCard.tsx` dan `AppDetailSheet.tsx`, selalu tangani string `iconUrl` kosong atau gagal muat dengan fallback monogram inisial.
+
+---
+
+## 3. Aturan Wajib Sebelum Rilis Versi Baru
+
+1. **Naikkan Versi di `app.json`**:
+   - Sebelum membuat atau mendorong tag `vX.Y.Z`, pastikan `expo.version` dan `expo.android.versionCode` (integer positif) di `app.json` sudah dinaikkan lebih tinggi daripada rilis sebelumnya.
+   - Pastikan `expo.extra.eas.projectId` tetap terisi di `app.json`.
+2. **Validasi Wajib Sebelum Commit/Tag**:
+   - Jalankan typecheck TypeScript hingga 0 error:
+     ```powershell
+     npx tsc --noEmit
+     ```
+   - Jalankan verifikasi bundling Android hingga sukses:
+     ```powershell
+     npx expo export --platform android
+     ```
+   - Jika mengubah `.github/workflows/*.yml`, `plugins/withAndroidBridge.js`, atau kode native di `modules/android-package-bridge/`, validasi juga sintaks YAML serta `npx expo prebuild --platform android --clean`.
