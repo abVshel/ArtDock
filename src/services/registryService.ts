@@ -3,6 +3,7 @@ import type {
   AppInstallAction,
   AppStatus,
   ArtDockRegistry,
+  InstalledAppRecord,
   InstalledAppsMap,
   RegistryApp,
   RegistrySyncStatus,
@@ -46,19 +47,30 @@ function appendCacheBuster(rawUrl: string): string {
   return `${rawUrl}${separator}t=${Date.now()}`;
 }
 
+function parseValidBuildNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+  }
+  return null;
+}
+
 function isValidRegistryApp(entry: unknown): entry is RegistryApp {
   if (!entry || typeof entry !== 'object') {
     return false;
   }
   const app = entry as Record<string, unknown>;
+  const buildNumber = parseValidBuildNumber(app.buildNumber);
   return (
     typeof app.id === 'string' &&
     app.id.trim().length > 0 &&
     typeof app.name === 'string' &&
     typeof app.description === 'string' &&
     typeof app.version === 'string' &&
-    typeof app.buildNumber === 'number' &&
-    Number.isFinite(app.buildNumber) &&
+    buildNumber !== null &&
     typeof app.status === 'string' &&
     VALID_APP_STATUSES.has(app.status as AppStatus) &&
     typeof app.repoUrl === 'string' &&
@@ -99,13 +111,16 @@ function normalizeRegistryPayload(raw: ArtDockRegistry): ArtDockRegistry {
       typeof raw.lastUpdated === 'string' && raw.lastUpdated.trim()
         ? raw.lastUpdated
         : new Date().toISOString(),
-    apps: raw.apps,
+    apps: raw.apps.map((app) => ({
+      ...app,
+      buildNumber: parseValidBuildNumber(app.buildNumber) ?? 1,
+    })),
   };
 }
 
 /**
  * Resolves the primary action (`Install`, `Update`, or `Buka`) by comparing
- * the registry build number with the locally installed build number.
+ * the installed version code against the registry build number numerically.
  */
 export function resolveAppAction(
   app: RegistryApp,
@@ -115,33 +130,54 @@ export function resolveAppAction(
   if (!installed) {
     return 'install';
   }
-  if (installed.buildNumber < app.buildNumber) {
-    return 'update';
+
+  const installedCode = installed.installedVersionCode;
+  const targetBuildNumber = parseValidBuildNumber(app.buildNumber);
+
+  if (installedCode !== null && targetBuildNumber !== null) {
+    if (installedCode < targetBuildNumber) {
+      return 'update';
+    }
+    return 'open';
   }
-  return 'open';
+
+  return installed.versionName === app.version ? 'open' : 'update';
+}
+
+/**
+ * Queries the native Android bridge for a single application package.
+ */
+export async function fetchSingleInstalledAppRecord(
+  packageId: string,
+): Promise<InstalledAppRecord | null> {
+  const info = await getInstalledAppInfo(packageId);
+  if (!info.installed) {
+    return null;
+  }
+
+  const installedVersionCode =
+    typeof info.versionCode === 'number' && Number.isFinite(info.versionCode)
+      ? info.versionCode
+      : null;
+
+  return {
+    packageId,
+    versionName: info.versionName?.trim() || '0.0.0',
+    installedVersionCode,
+  };
 }
 
 /**
  * Queries the native Android bridge for every app in the registry and builds
- * a real map of installed package versions/build numbers.
+ * a real map of installed package versions and build codes.
  */
 export async function fetchInstalledAppsMap(
   apps: RegistryApp[],
 ): Promise<InstalledAppsMap> {
   const entries = await Promise.all(
     apps.map(async (app) => {
-      const info = await getInstalledAppInfo(app.id);
-      if (!info.installed) {
-        return null;
-      }
-      return [
-        app.id,
-        {
-          packageId: app.id,
-          version: info.versionName ?? '0.0.0',
-          buildNumber: info.versionCode ?? 0,
-        },
-      ] as const;
+      const record = await fetchSingleInstalledAppRecord(app.id);
+      return record ? ([app.id, record] as const) : null;
     }),
   );
 

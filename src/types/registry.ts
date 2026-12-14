@@ -57,8 +57,8 @@ export type AppFilterTab = 'all' | 'installed' | 'updates';
  */
 export interface InstalledAppRecord {
   packageId: string;
-  version: string;
-  buildNumber: number;
+  versionName: string;
+  installedVersionCode: number | null;
 }
 
 export type InstalledAppsMap = Record<string, InstalledAppRecord>;

@@ -118,9 +118,11 @@ export function AppDetailSheet({
                     <StatusBadge status={app.status} />
                   </View>
                   <Text style={styles.versionSubtitle}>
-                    Versi {app.version} (Build {app.buildNumber})
+                    Tersedia: v{app.version} (build {app.buildNumber})
                     {installedRecord
-                      ? ` • Terpasang v${installedRecord.version}`
+                      ? ` • Terpasang: v${installedRecord.versionName} (build ${
+                          installedRecord.installedVersionCode ?? '-'
+                        })`
                       : ''}
                   </Text>
                 </View>
@@ -156,6 +158,24 @@ export function AppDetailSheet({
               </View>
 
               <View style={styles.metaCard}>
+                <View style={styles.metaRow}>
+                  <Text style={styles.metaLabel}>Terpasang</Text>
+                  <Text style={styles.metaValueMono}>
+                    {installedRecord
+                      ? `v${installedRecord.versionName} (build ${
+                          installedRecord.installedVersionCode ?? '-'
+                        })`
+                      : 'Belum terpasang'}
+                  </Text>
+                </View>
+                <View style={styles.metaDivider} />
+                <View style={styles.metaRow}>
+                  <Text style={styles.metaLabel}>Tersedia</Text>
+                  <Text style={styles.metaValueMono}>
+                    v{app.version} (build {app.buildNumber})
+                  </Text>
+                </View>
+                <View style={styles.metaDivider} />
                 <View style={styles.metaRow}>
                   <Text style={styles.metaLabel}>Diperbarui</Text>
                   <Text style={styles.metaValue}>

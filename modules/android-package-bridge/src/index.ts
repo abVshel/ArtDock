@@ -7,8 +7,14 @@ export interface InstalledAppInfo {
   versionCode?: number;
 }
 
+interface RawInstalledAppInfo {
+  installed?: unknown;
+  versionName?: unknown;
+  versionCode?: unknown;
+}
+
 interface AndroidPackageBridgeNativeModule {
-  getInstalledAppInfo(packageName: string): Promise<InstalledAppInfo>;
+  getInstalledAppInfo(packageName: string): Promise<RawInstalledAppInfo>;
   launchApp(packageName: string): Promise<boolean>;
   canRequestPackageInstalls(): Promise<boolean>;
 }
@@ -19,6 +25,17 @@ const nativeModule =
         'AndroidPackageBridge',
       )
     : null;
+
+function parseNumericVersionCode(value: unknown): number | undefined {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 ? value : undefined;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+  }
+  return undefined;
+}
 
 /**
  * Returns true when running inside a native Android build that includes the
@@ -40,7 +57,22 @@ export async function getInstalledAppInfo(
   }
 
   try {
-    return await nativeModule.getInstalledAppInfo(packageName);
+    const raw = await nativeModule.getInstalledAppInfo(packageName);
+    if (!raw || raw.installed !== true) {
+      return { installed: false };
+    }
+
+    const versionName =
+      typeof raw.versionName === 'string' && raw.versionName.trim().length > 0
+        ? raw.versionName.trim()
+        : undefined;
+    const versionCode = parseNumericVersionCode(raw.versionCode);
+
+    return {
+      installed: true,
+      versionName,
+      versionCode,
+    };
   } catch {
     return { installed: false };
   }

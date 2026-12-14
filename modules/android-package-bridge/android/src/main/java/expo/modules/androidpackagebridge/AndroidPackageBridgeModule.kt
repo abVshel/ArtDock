@@ -5,8 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import android.os.Bundle
-import androidx.core.os.bundleOf
+import androidx.core.content.pm.PackageInfoCompat
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -21,7 +20,7 @@ class AndroidPackageBridgeModule : Module() {
     AsyncFunction("getInstalledAppInfo") { packageName: String ->
       val trimmedPackage = packageName.trim()
       if (trimmedPackage.isEmpty()) {
-        return@AsyncFunction bundleOf("installed" to false)
+        return@AsyncFunction mapOf("installed" to false)
       }
 
       val pm = context.packageManager
@@ -33,22 +32,17 @@ class AndroidPackageBridgeModule : Module() {
           pm.getPackageInfo(trimmedPackage, 0)
         }
       } catch (_: PackageManager.NameNotFoundException) {
-        return@AsyncFunction bundleOf("installed" to false)
+        return@AsyncFunction mapOf("installed" to false)
       }
 
-      val versionCode: Double = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-        packageInfo.longVersionCode.toDouble()
-      } else {
-        @Suppress("DEPRECATION")
-        packageInfo.versionCode.toDouble()
-      }
+      val versionCode: Long = PackageInfoCompat.getLongVersionCode(packageInfo)
+      val versionName: String = packageInfo.versionName ?: ""
 
-      val result: Bundle = bundleOf(
+      return@AsyncFunction mapOf(
         "installed" to true,
-        "versionName" to (packageInfo.versionName ?: ""),
-        "versionCode" to versionCode
+        "versionName" to versionName,
+        "versionCode" to versionCode.toDouble()
       )
-      return@AsyncFunction result
     }
 
     AsyncFunction("launchApp") { packageName: String ->

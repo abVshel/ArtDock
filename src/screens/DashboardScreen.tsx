@@ -28,6 +28,7 @@ import {
 } from '../services/apkInstallerService';
 import {
   fetchInstalledAppsMap,
+  fetchSingleInstalledAppRecord,
   loadInitialRegistry,
   openExternalUrl,
   resolveAppAction,
@@ -43,10 +44,14 @@ import type {
   AppInstallAction,
   AppInstallProgress,
   ArtDockPreferences,
+  InstalledAppRecord,
   InstalledAppsMap,
   RegistryApp,
   RegistrySyncState,
 } from '../types/registry';
+
+const POST_INSTALL_POLL_INTERVAL_MS = 1500;
+const POST_INSTALL_POLL_MAX_DURATION_MS = 45000;
 
 interface FeedbackBannerState {
   message: string;
@@ -85,7 +90,16 @@ export function DashboardScreen() {
 
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rescanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const postInstallPollTimerRef = useRef<ReturnType<typeof setInterval> | null>(
+    null,
+  );
+  const postInstallSessionRef = useRef<{
+    app: RegistryApp;
+    previousRecord: InstalledAppRecord | null;
+    startedAt: number;
+  } | null>(null);
   const appsRef = useRef<RegistryApp[]>(apps);
+  const installedAppsRef = useRef<InstalledAppsMap>(installedApps);
   const preferencesRef = useRef<ArtDockPreferences>(preferences);
   const isSyncingRef = useRef(false);
   const installedCheckSeqRef = useRef(0);
@@ -96,8 +110,20 @@ export function DashboardScreen() {
   }, [apps]);
 
   useEffect(() => {
+    installedAppsRef.current = installedApps;
+  }, [installedApps]);
+
+  useEffect(() => {
     preferencesRef.current = preferences;
   }, [preferences]);
+
+  const stopPostInstallPolling = useCallback(() => {
+    if (postInstallPollTimerRef.current) {
+      clearInterval(postInstallPollTimerRef.current);
+      postInstallPollTimerRef.current = null;
+    }
+    postInstallSessionRef.current = null;
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -107,8 +133,9 @@ export function DashboardScreen() {
       if (rescanTimerRef.current) {
         clearTimeout(rescanTimerRef.current);
       }
+      stopPostInstallPolling();
     };
-  }, []);
+  }, [stopPostInstallPolling]);
 
   const showFeedback = useCallback(
     (
@@ -144,6 +171,71 @@ export function DashboardScreen() {
     const granted = await canRequestPackageInstalls();
     setInstallPermissionGranted(granted);
   }, []);
+
+  const pollPendingInstallOnce = useCallback(async () => {
+    const session = postInstallSessionRef.current;
+    if (!session) {
+      stopPostInstallPolling();
+      return;
+    }
+
+    if (Date.now() - session.startedAt >= POST_INSTALL_POLL_MAX_DURATION_MS) {
+      stopPostInstallPolling();
+      return;
+    }
+
+    const latestRecord = await fetchSingleInstalledAppRecord(session.app.id);
+    if (
+      !postInstallSessionRef.current ||
+      postInstallSessionRef.current.app.id !== session.app.id
+    ) {
+      return;
+    }
+
+    if (latestRecord) {
+      setInstalledApps((prev) => ({
+        ...prev,
+        [session.app.id]: latestRecord,
+      }));
+
+      const targetBuild = Number(session.app.buildNumber);
+      const reachedTargetBuild =
+        latestRecord.installedVersionCode !== null &&
+        Number.isFinite(targetBuild) &&
+        latestRecord.installedVersionCode >= targetBuild;
+
+      const versionChangedFromPrevious =
+        session.previousRecord !== null &&
+        (latestRecord.installedVersionCode !==
+          session.previousRecord.installedVersionCode ||
+          latestRecord.versionName !== session.previousRecord.versionName);
+
+      if (reachedTargetBuild || versionChangedFromPrevious) {
+        stopPostInstallPolling();
+        if (reachedTargetBuild) {
+          showFeedback(
+            `${session.app.name} v${latestRecord.versionName} (build ${latestRecord.installedVersionCode}) siap digunakan.`,
+          );
+        }
+      }
+    }
+  }, [showFeedback, stopPostInstallPolling]);
+
+  const startPostInstallPolling = useCallback(
+    (app: RegistryApp, previousRecord: InstalledAppRecord | null) => {
+      stopPostInstallPolling();
+      postInstallSessionRef.current = {
+        app,
+        previousRecord,
+        startedAt: Date.now(),
+      };
+      void pollPendingInstallOnce();
+      postInstallPollTimerRef.current = setInterval(() => {
+        void pollPendingInstallOnce();
+      }, POST_INSTALL_POLL_INTERVAL_MS);
+    },
+    [pollPendingInstallOnce, stopPostInstallPolling],
+  );
 
   const runSync = useCallback(
     async (showNoticeBanner: boolean) => {
@@ -232,6 +324,11 @@ export function DashboardScreen() {
           void refreshInstalledApps(appsRef.current);
         }, 1000);
 
+        if (postInstallSessionRef.current) {
+          postInstallSessionRef.current.startedAt = Date.now();
+          void pollPendingInstallOnce();
+        }
+
         if (preferencesRef.current.autoCheckUpdatesOnLaunch) {
           void runSync(false);
         }
@@ -241,7 +338,12 @@ export function DashboardScreen() {
     return () => {
       subscription.remove();
     };
-  }, [refreshInstallPermission, refreshInstalledApps, runSync]);
+  }, [
+    pollPendingInstallOnce,
+    refreshInstallPermission,
+    refreshInstalledApps,
+    runSync,
+  ]);
 
   const filterCounts = useMemo(() => {
     let installed = 0;
@@ -314,6 +416,8 @@ export function DashboardScreen() {
         return;
       }
 
+      const previousRecord = installedAppsRef.current[app.id] ?? null;
+
       setInstallProgress({
         appId: app.id,
         phase: 'downloading',
@@ -336,11 +440,17 @@ export function DashboardScreen() {
               phase: 'installing',
               progress: 1,
             });
+            startPostInstallPolling(app, previousRecord);
           },
         );
 
+        if (postInstallSessionRef.current?.app.id === app.id) {
+          postInstallSessionRef.current.startedAt = Date.now();
+        }
         await refreshInstalledApps(appsRef.current);
+        await pollPendingInstallOnce();
       } catch (error) {
+        stopPostInstallPolling();
         if (error instanceof ApkInstallError && error.code === 'PERMISSION_DENIED') {
           showFeedback(error.message, 'warning', {
             actionLabel: 'Izinkan',
@@ -359,7 +469,14 @@ export function DashboardScreen() {
         setInstallProgress(null);
       }
     },
-    [nativeBridgeAvailable, refreshInstalledApps, showFeedback],
+    [
+      nativeBridgeAvailable,
+      pollPendingInstallOnce,
+      refreshInstalledApps,
+      showFeedback,
+      startPostInstallPolling,
+      stopPostInstallPolling,
+    ],
   );
 
   const handleOpenRepo = useCallback(
@@ -425,6 +542,7 @@ export function DashboardScreen() {
     <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
       <FlatList
         data={filteredApps}
+        extraData={{ installedApps, installProgress }}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
         contentContainerStyle={styles.listContent}
