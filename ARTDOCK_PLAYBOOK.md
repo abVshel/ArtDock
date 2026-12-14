@@ -8,41 +8,37 @@ Panduan praktis siap salin untuk merilis versi baru **ArtDock** dan mengintegras
 
 Setiap rilis tag `v*` akan memicu workflow [`.github/workflows/build-artdock.yml`](.github/workflows/build-artdock.yml) untuk membangun `./artdock.apk` via EAS Local Build, membuat GitHub Release, dan otomatis memperbarui entri ArtDock di `abVshel/artdock-registry`.
 
-### Langkah Rilis
+### Rilis Otomatis Satu Perintah
 
-1. **Perbarui versi di `app.json`**:
-   - Naikkan `expo.version` (mis. `"1.0.3"` → `"1.0.4"`).
-   - Naikkan `expo.android.versionCode` (integer positif, mis. `3` → `4`).
-   - Pastikan `expo.extra.eas.projectId` tetap ada (`"61266a39-3b45-4fab-84d4-6efe46dc9375"`).
+Tidak perlu lagi mengedit `app.json`, `package.json`, atau membuat tag Git secara manual. Pastikan perubahan kode sudah di-commit, lalu jalankan salah satu perintah berikut di root proyek:
 
-2. **Jalankan validasi lokal wajib**:
-   - Di PowerShell / terminal root proyek:
-     ```powershell
-     npx tsc --noEmit
-     npx expo export --platform android
-     ```
-   - Pastikan kedua perintah selesai tanpa error.
+- **Rilis Patch** (mis. `1.0.5` → `1.0.6`, build `+1`):
+  ```powershell
+  npm run release
+  ```
+- **Rilis Minor** (mis. `1.0.5` → `1.1.0`, build `+1`):
+  ```powershell
+  npm run release:minor
+  ```
+- **Rilis Major** (mis. `1.0.5` → `2.0.0`, build `+1`):
+  ```powershell
+  npm run release:major
+  ```
 
-3. **Commit & push ke `main`**:
-   ```bash
-   git add -A
-   git commit -m "feat: ringkasan fitur atau perbaikan utama rilis ini"
-   git push origin main
-   ```
+### Apa yang Dikerjakan `scripts/release.mjs` Secara Otomatis?
 
-4. **Buat dan push tag rilis `vX.Y.Z`**:
-   - **Bash / Git Bash**:
-     ```bash
-     git tag v1.0.4 && git push origin v1.0.4
-     ```
-   - **Windows PowerShell**:
-     ```powershell
-     git tag v1.0.4; git push origin v1.0.4
-     ```
+1. Memeriksa bahwa working tree Git bersih dan `expo.extra.eas.projectId` terisi di `app.json`.
+2. Menaikkan `expo.version`, `version` di `package.json`, dan `expo.android.versionCode` (`+1`).
+3. Menjalankan validasi TypeScript (`npx tsc --noEmit`) sebelum membuat commit.
+4. Menjalankan `git add app.json package.json`, `git commit -m "chore(release): v<newVersion> (build <newVersionCode>)"`, `git tag v<newVersion>`, `git push origin main`, dan `git push origin v<newVersion>`.
+5. Menampilkan ringkasan versi baru beserta tautan GitHub Actions (`https://github.com/abVshel/ArtDock/actions`).
 
-5. **Verifikasi di GitHub Actions**:
-   - Pantau tab **Actions** pada repo `abVshel/ArtDock`.
-   - Setelah job selesai, pastikan file `artdock.apk` terlampir di **GitHub Releases** dan entri `com.artdock.station` pada `abVshel/artdock-registry/artdock-registry.json` sudah memuat `version`, `buildNumber`, dan `apkUrl` baru.
+> Untuk perubahan besar pada aset/bundling sebelum menjalankan rilis, Anda juga dapat menjalankan `npx expo export --platform android` terlebih dahulu sebelum commit fitur.
+
+### Verifikasi Setelah Menjalankan Perintah Rilis
+
+- Pantau tab **Actions** pada repo [abVshel/ArtDock](https://github.com/abVshel/ArtDock/actions).
+- Setelah job selesai, pastikan file `artdock.apk` terlampir di **GitHub Releases** dan entri `com.artdock.station` pada `abVshel/artdock-registry/artdock-registry.json` sudah memuat `version`, `buildNumber`, dan `apkUrl` baru.
 
 ---
 

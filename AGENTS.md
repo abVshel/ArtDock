@@ -47,15 +47,15 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
 
 ## 3. Aturan Wajib Sebelum Rilis Versi Baru
 
-1. **Naikkan Versi di `app.json`**:
-   - Sebelum membuat atau mendorong tag `vX.Y.Z`, pastikan `expo.version` dan `expo.android.versionCode` (integer positif) di `app.json` sudah dinaikkan lebih tinggi daripada rilis sebelumnya.
-   - Pastikan `expo.extra.eas.projectId` tetap terisi di `app.json`.
-2. **Validasi Wajib Sebelum Commit/Tag**:
-   - Jalankan typecheck TypeScript hingga 0 error:
-     ```powershell
-     npx tsc --noEmit
-     ```
-   - Jalankan verifikasi bundling Android hingga sukses:
+1. **Rilis Satu Perintah (`scripts/release.mjs`)**:
+   - Gunakan skrip otomasi rilis agar tidak perlu mengedit `app.json`, `package.json`, atau membuat tag secara manual:
+     - Patch (`1.0.5` → `1.0.6`): `npm run release`
+     - Minor (`1.0.5` → `1.1.0`): `npm run release:minor`
+     - Major (`1.0.5` → `2.0.0`): `npm run release:major`
+   - Pastikan seluruh perubahan fitur/perbaikan kode sudah di-commit terlebih dahulu sebelum menjalankan `npm run release`.
+   - Skrip otomatis menaikkan `expo.version`, `package.json` `version`, dan `expo.android.versionCode` (`+1`), memverifikasi `expo.extra.eas.projectId` terisi, menjalankan `npx tsc --noEmit`, lalu melakukan commit, tag `vX.Y.Z`, serta push ke `origin main` dan tag `vX.Y.Z`.
+2. **Validasi Tambahan Saat Perubahan Khusus**:
+   - Jalankan verifikasi bundling Android hingga sukses sebelum commit fitur:
      ```powershell
      npx expo export --platform android
      ```
