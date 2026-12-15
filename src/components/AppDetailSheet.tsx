@@ -3,8 +3,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
+  FlatList,
   Image,
   Modal,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Pressable,
   ScrollView,
   Share,
@@ -62,7 +65,7 @@ export function AppDetailSheet({
   onPressRepo,
 }: AppDetailSheetProps) {
   const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const sheetHiddenY = Math.max(480, Math.round(windowHeight * 0.72));
 
   const [renderedApp, setRenderedApp] = useState<RegistryApp | null>(app);
@@ -70,6 +73,10 @@ export function AppDetailSheet({
   const [failedScreenshots, setFailedScreenshots] = useState<
     Record<string, boolean>
   >({});
+  const [lightboxInitialIndex, setLightboxInitialIndex] = useState<
+    number | null
+  >(null);
+  const [lightboxCurrentIndex, setLightboxCurrentIndex] = useState(0);
 
   const renderedAppRef = useRef<RegistryApp | null>(app);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -113,6 +120,8 @@ export function AppDetailSheet({
       setRenderedApp(app);
       setIconLoadFailed(false);
       setFailedScreenshots({});
+      setLightboxInitialIndex(null);
+      setLightboxCurrentIndex(0);
 
       if (isNewPresentation) {
         backdropOpacity.setValue(0);
@@ -139,11 +148,21 @@ export function AppDetailSheet({
   }, [app, backdropOpacity, runCloseAnimation, sheetHiddenY, sheetTranslateY]);
 
   const handleRequestClose = useCallback(() => {
+    setLightboxInitialIndex(null);
     if (!renderedApp) {
       return;
     }
     runCloseAnimation(true);
   }, [renderedApp, runCloseAnimation]);
+
+  const handleOpenLightbox = useCallback((index: number) => {
+    setLightboxInitialIndex(index);
+    setLightboxCurrentIndex(index);
+  }, []);
+
+  const handleCloseLightbox = useCallback(() => {
+    setLightboxInitialIndex(null);
+  }, []);
 
   const activeApp = app ?? renderedApp;
   const whatsNewItems = useMemo(
@@ -183,14 +202,30 @@ export function AppDetailSheet({
       ? `Update ke v${activeApp.version}`
       : actionMeta.label;
 
+  const handleLightboxMomentumEnd = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>, itemCount: number) => {
+      if (windowWidth <= 0 || itemCount <= 0) {
+        return;
+      }
+      const nextIndex = Math.round(
+        event.nativeEvent.contentOffset.x / windowWidth,
+      );
+      setLightboxCurrentIndex(
+        Math.max(0, Math.min(itemCount - 1, nextIndex)),
+      );
+    },
+    [windowWidth],
+  );
+
   return (
-    <Modal
-      visible={renderedApp !== null}
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      onRequestClose={handleRequestClose}
-    >
+    <>
+      <Modal
+        visible={renderedApp !== null}
+        transparent
+        animationType="none"
+        statusBarTranslucent
+        onRequestClose={handleRequestClose}
+      >
       <View style={styles.overlay}>
         <Pressable
           style={StyleSheet.absoluteFill}
@@ -295,8 +330,17 @@ export function AppDetailSheet({
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.screenshotsRow}
                   >
-                    {visibleScreenshots.map((uri) => (
-                      <View key={uri} style={styles.screenshotFrame}>
+                    {visibleScreenshots.map((uri, index) => (
+                      <Pressable
+                        key={uri}
+                        onPress={() => handleOpenLightbox(index)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Perbesar screenshot ${index + 1}`}
+                        style={({ pressed }) => [
+                          styles.screenshotFrame,
+                          pressed && styles.screenshotFramePressed,
+                        ]}
+                      >
                         <Image
                           source={{ uri }}
                           style={styles.screenshotImage}
@@ -308,7 +352,7 @@ export function AppDetailSheet({
                             }));
                           }}
                         />
-                      </View>
+                      </Pressable>
                     ))}
                   </ScrollView>
                 ) : null}
@@ -449,6 +493,84 @@ export function AppDetailSheet({
         ) : null}
       </View>
     </Modal>
+
+    <Modal
+      visible={lightboxInitialIndex !== null && visibleScreenshots.length > 0}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={handleCloseLightbox}
+    >
+      {lightboxInitialIndex !== null && visibleScreenshots.length > 0 ? (
+        <View style={styles.lightboxBackdrop}>
+          <FlatList
+            data={visibleScreenshots}
+            horizontal
+            pagingEnabled
+            showsHorizontalScrollIndicator={false}
+            initialScrollIndex={Math.min(
+              lightboxInitialIndex,
+              visibleScreenshots.length - 1,
+            )}
+            getItemLayout={(_, index) => ({
+              length: windowWidth,
+              offset: windowWidth * index,
+              index,
+            })}
+            keyExtractor={(uri, index) => `${index}-${uri}`}
+            onMomentumScrollEnd={(event) =>
+              handleLightboxMomentumEnd(event, visibleScreenshots.length)
+            }
+            renderItem={({ item }) => (
+              <View
+                style={[
+                  styles.lightboxPage,
+                  { width: windowWidth, height: windowHeight },
+                ]}
+              >
+                <Image
+                  source={{ uri: item }}
+                  style={styles.lightboxImage}
+                  resizeMode="contain"
+                />
+              </View>
+            )}
+          />
+
+          <View
+            pointerEvents="box-none"
+            style={[
+              styles.lightboxHeader,
+              { paddingTop: Math.max(insets.top + SPACING.sm, SPACING.xl) },
+            ]}
+          >
+            <View style={styles.lightboxCounterPill}>
+              <Text style={styles.lightboxCounterText}>
+                {Math.min(
+                  lightboxCurrentIndex + 1,
+                  visibleScreenshots.length,
+                )}{' '}
+                / {visibleScreenshots.length}
+              </Text>
+            </View>
+
+            <Pressable
+              onPress={handleCloseLightbox}
+              accessibilityRole="button"
+              accessibilityLabel="Tutup penampil gambar"
+              hitSlop={10}
+              style={({ pressed }) => [
+                styles.lightboxCloseButton,
+                pressed && styles.lightboxCloseButtonPressed,
+              ]}
+            >
+              <Ionicons name="close" size={20} color={COLORS.textOnDark} />
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+    </Modal>
+  </>
   );
 }
 
@@ -550,9 +672,62 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.darkSurface,
     overflow: 'hidden',
   },
+  screenshotFramePressed: {
+    opacity: 0.85,
+  },
   screenshotImage: {
     width: '100%',
     height: '100%',
+  },
+  lightboxBackdrop: {
+    flex: 1,
+    backgroundColor: '#0B0D10',
+  },
+  lightboxPage: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.md,
+    paddingVertical: SPACING.xxl * 2,
+  },
+  lightboxImage: {
+    width: '100%',
+    height: '100%',
+  },
+  lightboxHeader: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.xl,
+  },
+  lightboxCounterPill: {
+    backgroundColor: COLORS.darkSurface,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  lightboxCounterText: {
+    color: COLORS.textOnDark,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  lightboxCloseButton: {
+    width: 38,
+    height: 38,
+    borderRadius: RADII.pill,
+    backgroundColor: COLORS.darkSurface,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  lightboxCloseButtonPressed: {
+    backgroundColor: COLORS.darkElevated,
   },
   darkPanel: {
     backgroundColor: COLORS.canvasDark,

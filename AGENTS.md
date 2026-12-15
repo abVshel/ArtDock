@@ -57,7 +57,8 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
     - Status sinkronisasi singkat (`Terhubung • Baru saja`, `5m lalu`, `2j lalu`) disertai pesan diagnostik ringkas bila offline.
     - Format versi pada kartu metadata: `vX.Y.Z • Build N` (atau `Belum terpasang`).
     - Gunakan label singkat **`Paket`** (bukan `Package ID`) dengan nilai monospace.
-    - Sembunyikan elemen opsional secara bersih saat data tidak tersedia dan hindari tombol/teks berlebihan: tampilkan banner pengumuman hanya saat `announcement?.active` dan `message` tidak kosong, galeri screenshot hanya saat `screenshots` tersedia, baris `"Ukuran"` hanya saat `fileSizeBytes` tersedia, tombol ikon `Share` ringkas tanpa label teks, serta progres unduhan (`XX% • YY.Y MB`) menyatu di label tombol aksi tanpa menambah baris teks baru.
+    - Sembunyikan elemen opsional secara bersih saat data tidak tersedia dan hindari tombol/teks berlebihan: tampilkan banner pengumuman hanya saat `announcement?.active` dan `message` tidak kosong, galeri screenshot (`ScrollView` horizontal dengan lightbox layar penuh `#0B0D10` + `FlatList` paging + indikator `1 / N` saat thumbnail diketuk) hanya saat `screenshots` tersedia, baris `"Ukuran"` hanya saat `fileSizeBytes` tersedia, tombol ikon `Share` ringkas tanpa label teks, kontrol `"Bersihkan cache unduhan"` di `SettingsModal.tsx` menampilkan ukuran `.apk` hanya saat `> 0`, serta progres unduhan (`XX% • YY.Y MB`) menyatu di label tombol aksi tanpa menambah baris teks baru.
+    - Pembersihan cache otomatis (`clearApkCache()` di `src/services/apkInstallerService.ts`) dijalankan sebelum mengunduh `.apk` baru dan menghapus file parsial jika unduhan gagal.
   - Untuk `Image` ikon pada `AppCard.tsx` dan `AppDetailSheet.tsx`, selalu tangani string `iconUrl` kosong atau gagal muat dengan fallback monogram inisial.
 
 ---
@@ -84,6 +85,7 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
 
 - **CLI Pendaftaran (`scripts/register-app.mjs`)**:
   - Gunakan `npm run register-app` (memakai modul bawaan `node:readline/promises`, tanpa menambah dependency eksternal) untuk mendaftarkan proyek baru ke `abVshel/artdock-registry` dan memasang `.github/workflows/publish-artdock.yml` di direktori proyek target.
+  - Jika direktori proyek memiliki folder `screenshots/` atau `assets/screenshots/` (`.png`, `.jpg`, `.jpeg`, `.webp`), urutkan file secara deterministik menjadi `<appIdSlug>-1.<ext>`, dst., unggah ke `assets/screenshots/<appIdSlug>/` di `abVshel/artdock-registry` melalui GitHub Contents API sebelum upsert `artdock-registry.json`, serta isi field `screenshots` otomatis (atau tampilkan URL target + panduan unggah pada mode tanpa token).
   - Jangan pernah melakukan hardcode token GitHub di dalam skrip; pembacaan token untuk push otomatis hanya melalui `ARTDOCK_REGISTRY_TOKEN`, `GITHUB_TOKEN`, atau `.env.local` yang terdaftar di `.gitignore`.
 - **Template Workflow Modular (`templates/workflows/`)**:
   - Gunakan 4 template resmi sesuai tech stack target: `expo.yml`, `kotlin.yml`, `flutter.yml`, dan `godot.yml`.

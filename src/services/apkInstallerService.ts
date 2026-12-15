@@ -369,6 +369,9 @@ export async function downloadAndInstallApk(
     downloadedUri = downloadResult.uri;
     onProgress?.(1);
   } catch (error) {
+    await FileSystem.deleteAsync(localApkUri, { idempotent: true }).catch(
+      () => undefined,
+    );
     if (error instanceof ApkInstallError) {
       throw error;
     }

@@ -16,6 +16,7 @@ const REGISTRY_FILE = 'artdock-registry.json';
 const REGISTRY_BRANCH = 'main';
 const DEFAULT_APK_FILENAME = 'app-release.apk';
 const PACKAGE_ID_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
+const SCREENSHOT_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
 
 const TECH_STACKS = {
   expo: {
@@ -374,14 +375,153 @@ function resolveRegistryToken() {
   return { token: null, source: null };
 }
 
-async function pushEntryToGitHubRegistry(entry, token) {
-  const apiUrl = `https://api.github.com/repos/${REGISTRY_REPO}/contents/${REGISTRY_FILE}`;
-  const headers = {
+function slugifyPackageId(packageName) {
+  return (
+    packageName
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'artdock-app'
+  );
+}
+
+function discoverLocalScreenshots(projectDir, packageName) {
+  if (!projectDir || !fs.existsSync(projectDir)) {
+    return { sourceDir: null, appIdSlug: slugifyPackageId(packageName), items: [] };
+  }
+
+  const appIdSlug = slugifyPackageId(packageName);
+  const candidateDirs = [
+    path.join(projectDir, 'screenshots'),
+    path.join(projectDir, 'assets', 'screenshots'),
+  ];
+
+  for (const dirPath of candidateDirs) {
+    if (!fs.existsSync(dirPath)) {
+      continue;
+    }
+    try {
+      if (!fs.statSync(dirPath).isDirectory()) {
+        continue;
+      }
+      const imageFiles = fs
+        .readdirSync(dirPath, { withFileTypes: true })
+        .filter((dirent) => {
+          if (!dirent.isFile()) {
+            return false;
+          }
+          const ext = path.extname(dirent.name).toLowerCase();
+          return SCREENSHOT_EXTENSIONS.has(ext);
+        })
+        .map((dirent) => dirent.name)
+        .sort((a, b) => {
+          const natural = a.localeCompare(b, 'en', {
+            numeric: true,
+            sensitivity: 'base',
+          });
+          if (natural !== 0) {
+            return natural;
+          }
+          return a < b ? -1 : a > b ? 1 : 0;
+        });
+
+      if (imageFiles.length === 0) {
+        continue;
+      }
+
+      const items = imageFiles.map((fileName, idx) => {
+        const ext = path.extname(fileName).toLowerCase();
+        const targetFileName = `${appIdSlug}-${idx + 1}${ext}`;
+        const repoPath = `assets/screenshots/${appIdSlug}/${targetFileName}`;
+        return {
+          localPath: path.join(dirPath, fileName),
+          sourceFileName: fileName,
+          targetFileName,
+          repoPath,
+          rawUrl: `https://raw.githubusercontent.com/${REGISTRY_REPO}/${REGISTRY_BRANCH}/${repoPath}`,
+        };
+      });
+
+      return { sourceDir: dirPath, appIdSlug, items };
+    } catch {
+      // Ignore unreadable screenshot directories
+    }
+  }
+
+  return { sourceDir: null, appIdSlug, items: [] };
+}
+
+function createGitHubHeaders(token) {
+  return {
     Accept: 'application/vnd.github+json',
     Authorization: `Bearer ${token}`,
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'ArtDock-RegisterApp-CLI',
   };
+}
+
+async function uploadScreenshotsToGitHubRegistry(screenshotItems, entry, token) {
+  if (!screenshotItems || screenshotItems.length === 0) {
+    return [];
+  }
+
+  const headers = createGitHubHeaders(token);
+  const uploadedUrls = [];
+
+  for (const item of screenshotItems) {
+    const encodedPath = item.repoPath
+      .split('/')
+      .map((segment) => encodeURIComponent(segment))
+      .join('/');
+    const apiUrl = `https://api.github.com/repos/${REGISTRY_REPO}/contents/${encodedPath}`;
+
+    const getRes = await fetch(`${apiUrl}?ref=${REGISTRY_BRANCH}`, {
+      method: 'GET',
+      headers,
+    });
+
+    let existingSha;
+    if (getRes.ok) {
+      const existingData = await getRes.json();
+      existingSha = existingData.sha;
+    } else if (getRes.status !== 404) {
+      const errText = await getRes.text();
+      throw new Error(
+        `Gagal memeriksa path screenshot ${item.repoPath} (HTTP ${getRes.status}): ${errText}`,
+      );
+    }
+
+    const base64Content = fs.readFileSync(item.localPath).toString('base64');
+    const putRes = await fetch(apiUrl, {
+      method: 'PUT',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: `chore(assets): upload screenshot ${item.targetFileName} for ${entry.name}`,
+        content: base64Content,
+        branch: REGISTRY_BRANCH,
+        ...(existingSha ? { sha: existingSha } : {}),
+      }),
+    });
+
+    if (!putRes.ok) {
+      const errText = await putRes.text();
+      throw new Error(
+        `Gagal mengunggah screenshot ${item.targetFileName} (HTTP ${putRes.status}): ${errText}`,
+      );
+    }
+
+    uploadedUrls.push(item.rawUrl);
+  }
+
+  return uploadedUrls;
+}
+
+async function pushEntryToGitHubRegistry(entry, token) {
+  const apiUrl = `https://api.github.com/repos/${REGISTRY_REPO}/contents/${REGISTRY_FILE}`;
+  const headers = createGitHubHeaders(token);
 
   const getRes = await fetch(`${apiUrl}?ref=${REGISTRY_BRANCH}`, {
     method: 'GET',
@@ -421,9 +561,11 @@ async function pushEntryToGitHubRegistry(entry, token) {
       ...entry,
       iconUrl: entry.iconUrl || previous.iconUrl || '',
       screenshots:
-        Array.isArray(previous.screenshots) && previous.screenshots.length > 0
-          ? previous.screenshots
-          : entry.screenshots,
+        Array.isArray(entry.screenshots) && entry.screenshots.length > 0
+          ? entry.screenshots
+          : Array.isArray(previous.screenshots)
+            ? previous.screenshots
+            : [],
       updatedAt: nowIso,
     };
   } else {
@@ -616,6 +758,7 @@ function buildRegistryEntry({
   repo,
   channel,
   localMeta,
+  screenshotUrls = [],
 }) {
   const nowIso = new Date().toISOString();
   return {
@@ -629,13 +772,20 @@ function buildRegistryEntry({
     repoUrl: `https://github.com/${repo}`,
     apkUrl: `https://github.com/${repo}/releases/latest/download/${DEFAULT_APK_FILENAME}`,
     iconUrl: localMeta.iconUrl,
-    screenshots: [],
+    screenshots: screenshotUrls,
     changelog: `Entri awal ${name} terdaftar untuk rilis otomatis melalui ArtDock.`,
     updatedAt: nowIso,
   };
 }
 
-function printNextStepsChecklist(config, entry, workflowTargetPath, pushResult) {
+function printNextStepsChecklist(
+  config,
+  entry,
+  workflowTargetPath,
+  pushResult,
+  screenshotInfo,
+  screenshotsUploaded,
+) {
   console.log('\n=== Ringkasan Onboarding ===');
   console.log(`Aplikasi   : ${entry.name} (${entry.id})`);
   console.log(`Tech Stack : ${config.stack.label}`);
@@ -650,12 +800,33 @@ function printNextStepsChecklist(config, entry, workflowTargetPath, pushResult) 
     );
   }
 
+  if (screenshotInfo.items.length > 0) {
+    if (screenshotsUploaded) {
+      console.log(
+        `Screenshots: ${screenshotInfo.items.length} file diunggah ke ${REGISTRY_REPO} (assets/screenshots/${screenshotInfo.appIdSlug}/)`,
+      );
+    } else {
+      console.log(
+        `Screenshots: ${screenshotInfo.items.length} file terdeteksi di ${screenshotInfo.sourceDir}`,
+      );
+    }
+  }
+
   if (pushResult) {
     console.log(`Registry   : Entri berhasil ${pushResult.action} di ${REGISTRY_REPO}`);
     console.log(`Commit URL : ${pushResult.commitUrl}`);
   } else {
     console.log('\nBlok JSON entri untuk artdock-registry.json:');
     console.log(JSON.stringify(entry, null, 2));
+
+    if (screenshotInfo.items.length > 0 && !screenshotsUploaded) {
+      console.log(
+        `\nDaftar unggah screenshot ke repository ${REGISTRY_REPO} (sebelum commit JSON di atas):`,
+      );
+      for (const item of screenshotInfo.items) {
+        console.log(`- ${item.sourceFileName} -> ${item.repoPath}`);
+      }
+    }
   }
 
   console.log('\nLangkah selanjutnya di repository proyek target:');
@@ -706,6 +877,15 @@ async function main() {
       config.stack.key,
       config.repo,
     );
+    const screenshotInfo = discoverLocalScreenshots(
+      resolvedDir,
+      config.packageName,
+    );
+    if (screenshotInfo.items.length > 0) {
+      console.log(
+        `\n[Info] Terdeteksi ${screenshotInfo.items.length} screenshot di: ${screenshotInfo.sourceDir}`,
+      );
+    }
 
     const entry = buildRegistryEntry({
       name: config.name,
@@ -714,6 +894,7 @@ async function main() {
       repo: config.repo,
       channel: config.channel,
       localMeta,
+      screenshotUrls: screenshotInfo.items.map((item) => item.rawUrl),
     });
 
     let workflowWrittenPath = null;
@@ -754,18 +935,25 @@ async function main() {
 
     const { token, source } = resolveRegistryToken();
     let pushResult = null;
+    let screenshotsUploaded = false;
 
     if (token) {
       if (opts.dryRun) {
-        console.log(`[DRY RUN] Token terdeteksi (${source}); skip push API ke ${REGISTRY_REPO}.`);
+        console.log(
+          `[DRY RUN] Token terdeteksi (${source}); skip unggah screenshot & push API ke ${REGISTRY_REPO}.`,
+        );
       } else if (opts.push === false) {
         console.log(`[Lewati] --no-push aktif; entri tidak dikirim ke ${REGISTRY_REPO}.`);
       } else {
         let shouldPush = opts.push === true;
         if (opts.push === null && rl) {
+          const uploadNote =
+            screenshotInfo.items.length > 0
+              ? ` dan unggah ${screenshotInfo.items.length} screenshot`
+              : '';
           const answer = (
             await rl.question(
-              `Token registry ditemukan (${source}). Push entri awal langsung ke ${REGISTRY_REPO}? (y/N): `,
+              `Token registry ditemukan (${source}). Push entri awal${uploadNote} langsung ke ${REGISTRY_REPO}? (y/N): `,
             )
           )
             .trim()
@@ -774,6 +962,18 @@ async function main() {
         }
 
         if (shouldPush) {
+          if (screenshotInfo.items.length > 0) {
+            console.log(
+              `Mengunggah ${screenshotInfo.items.length} screenshot ke ${REGISTRY_REPO}...`,
+            );
+            const uploadedUrls = await uploadScreenshotsToGitHubRegistry(
+              screenshotInfo.items,
+              entry,
+              token,
+            );
+            entry.screenshots = uploadedUrls;
+            screenshotsUploaded = true;
+          }
           pushResult = await pushEntryToGitHubRegistry(entry, token);
         }
       }
@@ -783,7 +983,14 @@ async function main() {
       );
     }
 
-    printNextStepsChecklist(config, entry, workflowWrittenPath, pushResult);
+    printNextStepsChecklist(
+      config,
+      entry,
+      workflowWrittenPath,
+      pushResult,
+      screenshotInfo,
+      screenshotsUploaded,
+    );
   } finally {
     if (rl) {
       rl.close();

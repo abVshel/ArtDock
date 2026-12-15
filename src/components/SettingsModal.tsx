@@ -121,6 +121,7 @@ export function SettingsModal({
   const insets = useSafeAreaInsets();
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
+  const [cacheNotice, setCacheNotice] = useState<string | null>(null);
   const [localPermissionGranted, setLocalPermissionGranted] = useState<
     boolean | null
   >(installPermissionGranted);
@@ -146,6 +147,7 @@ export function SettingsModal({
   useEffect(() => {
     if (visible) {
       setPermissionNotice(null);
+      setCacheNotice(null);
       void refreshModalData();
       void onRefreshInstallPermission();
     }
@@ -165,10 +167,16 @@ export function SettingsModal({
 
   const handleClearCachePress = async () => {
     setIsClearingCache(true);
+    setCacheNotice(null);
     try {
       const result = await clearApkCache();
       const updatedStats = await getApkCacheStats();
       setCacheStats(updatedStats);
+      setCacheNotice(
+        result.deletedCount > 0
+          ? `Membersihkan ${result.deletedCount} file APK (${formatBytes(result.freedBytes)}).`
+          : 'Cache unduhan sudah bersih.',
+      );
       onApkCacheCleared(result.deletedCount, result.freedBytes);
     } finally {
       setIsClearingCache(false);
@@ -192,8 +200,6 @@ export function SettingsModal({
     : selfAppEntry
       ? `Perbarui ke v${selfAppEntry.version}`
       : 'Perbarui';
-
-  const canClearCache = !isClearingCache && cacheStats.fileCount > 0;
 
   return (
     <Modal
@@ -480,68 +486,57 @@ export function SettingsModal({
 
                 <View style={styles.divider} />
 
-                <View style={styles.cacheSummaryRow}>
-                  <View style={styles.cacheInfoBlock}>
+                <Pressable
+                  onPress={handleClearCachePress}
+                  disabled={isClearingCache}
+                  accessibilityRole="button"
+                  accessibilityLabel="Bersihkan cache unduhan"
+                  style={({ pressed }) => [
+                    styles.preferenceRow,
+                    pressed && styles.cacheActionPressed,
+                  ]}
+                >
+                  <View style={styles.preferenceTextBlock}>
                     <Text style={styles.preferenceLabel}>
-                      Cache Unduhan APK
+                      Bersihkan cache unduhan
                     </Text>
                     <Text style={styles.preferenceSublabel}>
-                      {cacheStats.fileCount > 0
-                        ? `${cacheStats.fileCount} file tersimpan`
-                        : 'Tidak ada file tersimpan'}
+                      {isClearingCache
+                        ? 'Membersihkan cache APK...'
+                        : cacheNotice
+                          ? cacheNotice
+                          : cacheStats.totalBytes > 0
+                            ? 'Ketuk untuk hapus file APK sementara.'
+                            : 'Tidak ada file APK tersimpan.'}
                     </Text>
                   </View>
-                  <NeumorphicBox
-                    tone="dark"
-                    variant="inset"
-                    borderRadius={RADII.pill}
-                    contentStyle={styles.cacheSizePill}
-                  >
-                    <Text style={styles.cacheSizeText}>
-                      {formatBytes(cacheStats.totalBytes)}
-                    </Text>
-                  </NeumorphicBox>
-                </View>
 
-                <NeumorphicButton
-                  onPress={handleClearCachePress}
-                  disabled={!canClearCache}
-                  accessibilityLabel="Bersihkan Cache Unduhan APK"
-                  tone="dark"
-                  variant="inset"
-                  borderRadius={RADII.pill}
-                  borderColor={
-                    cacheStats.fileCount > 0 ? COLORS.danger : undefined
-                  }
-                  contentStyle={styles.clearCacheButton}
-                >
                   {isClearingCache ? (
-                    <ActivityIndicator size="small" color={COLORS.danger} />
+                    <ActivityIndicator size="small" color={COLORS.textOnDark} />
+                  ) : cacheStats.totalBytes > 0 ? (
+                    <NeumorphicBox
+                      tone="dark"
+                      variant="inset"
+                      borderRadius={RADII.pill}
+                      contentStyle={styles.cacheSizePill}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={13}
+                        color={COLORS.textOnDark}
+                      />
+                      <Text style={styles.cacheSizeText}>
+                        {formatBytes(cacheStats.totalBytes)}
+                      </Text>
+                    </NeumorphicBox>
                   ) : (
                     <Ionicons
                       name="trash-outline"
-                      size={15}
-                      color={
-                        cacheStats.fileCount > 0
-                          ? COLORS.danger
-                          : COLORS.textOnDarkSecondary
-                      }
+                      size={17}
+                      color={COLORS.textOnDarkSecondary}
                     />
                   )}
-                  <Text
-                    style={[
-                      styles.clearCacheButtonText,
-                      cacheStats.fileCount === 0 &&
-                        styles.clearCacheDisabledText,
-                    ]}
-                  >
-                    {isClearingCache
-                      ? 'Membersihkan...'
-                      : cacheStats.fileCount > 0
-                        ? 'Bersihkan Cache Unduhan APK'
-                        : 'Cache Unduhan Bersih'}
-                  </Text>
-                </NeumorphicButton>
+                </Pressable>
               </NeumorphicBox>
 
               {/* 4. Tentang ArtDock */}
@@ -823,37 +818,20 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: COLORS.darkBorder,
   },
-  cacheSummaryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: SPACING.md,
-  },
-  cacheInfoBlock: {
-    flex: 1,
-    gap: 2,
+  cacheActionPressed: {
+    opacity: 0.72,
   },
   cacheSizePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     paddingHorizontal: SPACING.md,
-    paddingVertical: 4,
+    paddingVertical: 5,
   },
   cacheSizeText: {
     color: COLORS.textOnDark,
     fontSize: 12,
     fontWeight: '600',
-  },
-  clearCacheButton: {
-    gap: SPACING.sm,
-    paddingVertical: 11,
-    paddingHorizontal: SPACING.md,
-  },
-  clearCacheButtonText: {
-    color: COLORS.textOnDark,
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  clearCacheDisabledText: {
-    color: COLORS.textOnDarkSecondary,
   },
   aboutHero: {
     flexDirection: 'row',

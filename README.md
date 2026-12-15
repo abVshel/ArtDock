@@ -53,7 +53,14 @@ Seluruh workflow di atas otomatis:
 - Membuat GitHub Release dan melampirkan `app-release.apk`.
 - Memperbarui entri pada `abVshel/artdock-registry` (`artdock-registry.json`) secara non-destruktif tanpa menghapus field opsional yang sudah ada seperti `screenshots` maupun `iconUrl`.
 
-### 3. Secrets & Publikasi Awal ke Registry
+### 3. Auto-Upload Folder `screenshots/` (Opsional)
+
+Jika di dalam direktori proyek target (`<projectDir>`) terdapat folder `screenshots/` atau `assets/screenshots/` berisi gambar (`.png`, `.jpg`, `.jpeg`, `.webp`):
+- CLI `npm run register-app` otomatis mengurutkan file secara deterministik dan menormalkan namanya menjadi `<appIdSlug>-1.<ext>`, `<appIdSlug>-2.<ext>`, dst.
+- Saat push API disetujui (`ARTDOCK_REGISTRY_TOKEN` / `GITHUB_TOKEN`), file screenshot otomatis diunggah ke `abVshel/artdock-registry` pada path `assets/screenshots/<appIdSlug>/` sebelum `artdock-registry.json` diperbarui, dan URL `raw.githubusercontent.com`-nya langsung terisi di field `screenshots`.
+- Pada mode offline / tanpa token, blok JSON tetap mencantumkan URL target beserta daftar file dan path tujuan unggah di terminal.
+
+### 4. Secrets & Publikasi Awal ke Registry
 
 - **Push otomatis via CLI (opsional):** Jika environment variable `ARTDOCK_REGISTRY_TOKEN` / `GITHUB_TOKEN` tersedia (atau tersimpan di `.env.local` yang diabaikan Git), CLI dapat langsung menambahkan entri awal ke `abVshel/artdock-registry` melalui GitHub Contents API. Tanpa token, CLI menampilkan blok JSON siap salin di terminal.
 - **Konfigurasi di repo aplikasi target:** Buka **Settings → Secrets and variables → Actions** pada repo aplikasi Anda, tambahkan secret `ARTDOCK_REGISTRY_TOKEN` (Fine-grained PAT dengan izin **Contents: Read and write** pada `abVshel/artdock-registry`) serta `EXPO_TOKEN` khusus untuk proyek Expo.
