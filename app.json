@@ -7,7 +7,7 @@
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#0B0F19",
+    "backgroundColor": "#111317",
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.artdock.station"
@@ -16,8 +16,9 @@
       "package": "com.artdock.station",
       "versionCode": 9,
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#0B0F19"
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png",
+        "backgroundColor": "#111317"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -40,7 +41,7 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0B0F19"
+          "backgroundColor": "#111317"
         }
       ]
     ],
