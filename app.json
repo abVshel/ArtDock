@@ -8,11 +8,6 @@
     "icon": "./assets/images/icon.png",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0B0F19",
-    "splash": {
-      "image": "./assets/images/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0B0F19"
-    },
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.artdock.station"
@@ -37,6 +32,15 @@
           "color": "#111317",
           "defaultChannel": "artdock-updates",
           "enableRemoteNotifications": false
+        }
+      ],
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "resizeMode": "contain",
+          "backgroundColor": "#0B0F19"
         }
       ]
     ],
