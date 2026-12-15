@@ -5,6 +5,7 @@ import {
   FlatList,
   LayoutAnimation,
   Platform,
+  Pressable,
   RefreshControl,
   StyleSheet,
   Text,
@@ -38,6 +39,7 @@ import {
   fetchInstalledAppsMap,
   fetchSelfInstalledRecord,
   fetchSingleInstalledAppRecord,
+  filterVisibleCatalogApps,
   formatRelativeSyncTime,
   getBundledSelfAppRecord,
   hasSelfAppUpdate,
@@ -52,6 +54,7 @@ import {
   loadPreferences,
   savePreferences,
 } from '../services/storageService';
+import { initializeBackgroundUpdateNotifications } from '../services/backgroundUpdateService';
 import type {
   AppFilterTab,
   AppInstallAction,
@@ -59,6 +62,7 @@ import type {
   ArtDockPreferences,
   InstalledAppRecord,
   InstalledAppsMap,
+  RegistryAnnouncement,
   RegistryApp,
   RegistrySyncState,
 } from '../types/registry';
@@ -105,6 +109,10 @@ export function DashboardScreen() {
     useState<ArtDockPreferences>(DEFAULT_PREFERENCES);
   const [apps, setApps] = useState<RegistryApp[]>([]);
   const [selfAppEntry, setSelfAppEntry] = useState<RegistryApp | null>(null);
+  const [announcement, setAnnouncement] =
+    useState<RegistryAnnouncement | null>(null);
+  const [dismissedAnnouncementMessage, setDismissedAnnouncementMessage] =
+    useState<string | null>(null);
   const [installedApps, setInstalledApps] = useState<InstalledAppsMap>({});
   const [selfInstalledRecord, setSelfInstalledRecord] =
     useState<InstalledAppRecord>(getBundledSelfAppRecord);
@@ -319,6 +327,7 @@ export function DashboardScreen() {
         appsRef.current = result.catalogApps;
         setSelfAppEntry(result.selfAppEntry);
         selfAppEntryRef.current = result.selfAppEntry;
+        setAnnouncement(result.registry.announcement ?? null);
         await refreshInstalledApps(result.catalogApps, result.selfAppEntry);
 
         setSyncState({
@@ -360,8 +369,10 @@ export function DashboardScreen() {
       appsRef.current = initial.catalogApps;
       setSelfAppEntry(initial.selfAppEntry);
       selfAppEntryRef.current = initial.selfAppEntry;
+      setAnnouncement(initial.registry.announcement ?? null);
       void refreshInstalledApps(initial.catalogApps, initial.selfAppEntry);
       void refreshInstallPermission();
+      void initializeBackgroundUpdateNotifications();
 
       setSyncState({
         status: initial.status,
@@ -426,10 +437,27 @@ export function DashboardScreen() {
     }
   }, [hasSelfUpdate]);
 
+  const visibleCatalogApps = useMemo(
+    () =>
+      filterVisibleCatalogApps(apps, installedApps, preferences.includeBeta),
+    [apps, installedApps, preferences.includeBeta],
+  );
+
+  const visibleAnnouncement = useMemo(() => {
+    if (
+      !announcement?.active ||
+      !announcement.message.trim() ||
+      dismissedAnnouncementMessage === announcement.message
+    ) {
+      return null;
+    }
+    return announcement;
+  }, [announcement, dismissedAnnouncementMessage]);
+
   const filterCounts = useMemo(() => {
     let installed = 0;
     let updates = 0;
-    for (const app of apps) {
+    for (const app of visibleCatalogApps) {
       const action = resolveAppAction(app, installedApps);
       if (installedApps[app.id]) {
         installed += 1;
@@ -439,34 +467,51 @@ export function DashboardScreen() {
       }
     }
     return {
-      all: apps.length,
+      all: visibleCatalogApps.length,
       installed,
       updates,
     };
-  }, [apps, installedApps]);
+  }, [installedApps, visibleCatalogApps]);
 
   const filteredApps = useMemo(() => {
     if (activeFilter === 'installed') {
-      return apps.filter((app) => Boolean(installedApps[app.id]));
+      return visibleCatalogApps.filter((app) =>
+        Boolean(installedApps[app.id]),
+      );
     }
     if (activeFilter === 'updates') {
-      return apps.filter(
+      return visibleCatalogApps.filter(
         (app) => resolveAppAction(app, installedApps) === 'update',
       );
     }
-    return apps;
-  }, [activeFilter, apps, installedApps]);
+    return visibleCatalogApps;
+  }, [activeFilter, installedApps, visibleCatalogApps]);
 
-  const handleToggleAutoCheckUpdates = useCallback(
-    async (enabled: boolean) => {
+  const updatePreferences = useCallback(
+    async (patch: Partial<ArtDockPreferences>) => {
       const updated = await savePreferences({
         ...preferencesRef.current,
-        autoCheckUpdatesOnLaunch: enabled,
+        ...patch,
       });
       setPreferences(updated);
       preferencesRef.current = updated;
     },
     [],
+  );
+
+  const handleToggleAutoCheckUpdates = useCallback(
+    async (enabled: boolean) => {
+      await updatePreferences({ autoCheckUpdatesOnLaunch: enabled });
+    },
+    [updatePreferences],
+  );
+
+  const handleToggleIncludeBeta = useCallback(
+    async (enabled: boolean) => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      await updatePreferences({ includeBeta: enabled });
+    },
+    [updatePreferences],
   );
 
   const handleSelectFilter = useCallback((nextFilter: AppFilterTab) => {
@@ -523,10 +568,16 @@ export function DashboardScreen() {
       try {
         await downloadAndInstallApk(
           app,
-          (progress) => {
+          (progress, bytesWritten, totalBytesExpected) => {
             setInstallProgress((prev) =>
               prev && prev.appId === app.id
-                ? { ...prev, phase: 'downloading', progress }
+                ? {
+                    ...prev,
+                    phase: 'downloading',
+                    progress,
+                    bytesWritten,
+                    totalBytesExpected,
+                  }
                 : prev,
             );
           },
@@ -699,11 +750,42 @@ export function DashboardScreen() {
             />
           }
           ListHeaderComponent={
-            <View style={styles.listHeader}>
-              <Text style={styles.listSectionTitle}>Daftar Aplikasi</Text>
-              <Text style={styles.listSyncTime} numberOfLines={1}>
-                {catalogSyncLabel}
-              </Text>
+            <View style={styles.listHeaderContainer}>
+              {visibleAnnouncement ? (
+                <View style={styles.announcementBanner}>
+                  <Ionicons
+                    name="megaphone-outline"
+                    size={15}
+                    color={COLORS.textOnDark}
+                  />
+                  <Text style={styles.announcementText} numberOfLines={2}>
+                    {visibleAnnouncement.message}
+                  </Text>
+                  <Pressable
+                    onPress={() =>
+                      setDismissedAnnouncementMessage(
+                        visibleAnnouncement.message,
+                      )
+                    }
+                    accessibilityRole="button"
+                    accessibilityLabel="Tutup pengumuman"
+                    hitSlop={8}
+                    style={styles.announcementDismissButton}
+                  >
+                    <Ionicons
+                      name="close"
+                      size={15}
+                      color={COLORS.textOnDarkSecondary}
+                    />
+                  </Pressable>
+                </View>
+              ) : null}
+              <View style={styles.listHeader}>
+                <Text style={styles.listSectionTitle}>Daftar Aplikasi</Text>
+                <Text style={styles.listSyncTime} numberOfLines={1}>
+                  {catalogSyncLabel}
+                </Text>
+              </View>
             </View>
           }
           ListEmptyComponent={
@@ -811,6 +893,7 @@ export function DashboardScreen() {
           setSelfUpdateError(null);
         }}
         onToggleAutoCheckUpdates={handleToggleAutoCheckUpdates}
+        onToggleIncludeBeta={handleToggleIncludeBeta}
         onRefreshInstallPermission={refreshInstallPermission}
         onApkCacheCleared={handleApkCacheCleared}
       />
@@ -906,5 +989,33 @@ const styles = StyleSheet.create({
     color: COLORS.textOnDark,
     fontSize: 12,
     fontWeight: '700',
+  },
+  listHeaderContainer: {
+    gap: SPACING.md,
+  },
+  announcementBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+    backgroundColor: COLORS.darkSurface,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+    paddingVertical: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+  },
+  announcementText: {
+    flex: 1,
+    color: COLORS.textOnDark,
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '500',
+  },
+  announcementDismissButton: {
+    width: 24,
+    height: 24,
+    borderRadius: RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

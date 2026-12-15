@@ -7,12 +7,17 @@ import {
   Modal,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  formatBytes,
+  formatInstallProgressLabel,
+} from '../services/apkInstallerService';
 import {
   extractWhatsNewItems,
   formatIsoDate,
@@ -62,6 +67,9 @@ export function AppDetailSheet({
 
   const [renderedApp, setRenderedApp] = useState<RegistryApp | null>(app);
   const [iconLoadFailed, setIconLoadFailed] = useState(false);
+  const [failedScreenshots, setFailedScreenshots] = useState<
+    Record<string, boolean>
+  >({});
 
   const renderedAppRef = useRef<RegistryApp | null>(app);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
@@ -104,6 +112,7 @@ export function AppDetailSheet({
       renderedAppRef.current = app;
       setRenderedApp(app);
       setIconLoadFailed(false);
+      setFailedScreenshots({});
 
       if (isNewPresentation) {
         backdropOpacity.setValue(0);
@@ -141,16 +150,35 @@ export function AppDetailSheet({
     () => (activeApp ? extractWhatsNewItems(activeApp) : []),
     [activeApp],
   );
+  const visibleScreenshots = useMemo(() => {
+    if (!activeApp?.screenshots || activeApp.screenshots.length === 0) {
+      return [];
+    }
+    return activeApp.screenshots.filter((url) => !failedScreenshots[url]);
+  }, [activeApp?.screenshots, failedScreenshots]);
+
+  const handleShareApp = useCallback(async () => {
+    if (!activeApp) {
+      return;
+    }
+
+    try {
+      await Share.share({
+        title: activeApp.name,
+        message: `${activeApp.name} v${activeApp.version}\n${activeApp.description}\n\n${activeApp.repoUrl}`,
+        url: activeApp.repoUrl,
+      });
+    } catch {
+      // Ignore canceled or unavailable share sheets
+    }
+  }, [activeApp]);
 
   const actionMeta = ACTION_BUTTON_META[action];
   const isBusy = Boolean(installProgress);
-  const percentage = installProgress
-    ? Math.round(installProgress.progress * 100)
-    : 0;
-  const primaryLabel = isBusy
-    ? installProgress?.phase === 'downloading'
-      ? `Mengunduh ${percentage}%`
-      : 'Membuka Installer...'
+  const primaryLabel = installProgress
+    ? formatInstallProgressLabel(installProgress, {
+        installing: 'Membuka Installer...',
+      })
     : action === 'update' && activeApp
       ? `Update ke v${activeApp.version}`
       : actionMeta.label;
@@ -218,16 +246,35 @@ export function AppDetailSheet({
                   </View>
                 </View>
 
-                <NeumorphicButton
-                  onPress={handleRequestClose}
-                  accessibilityLabel="Tutup"
-                  tone="light"
-                  variant="raised"
-                  borderRadius={RADII.pill}
-                  contentStyle={styles.closeIconButton}
-                >
-                  <Ionicons name="close" size={18} color={COLORS.textOnLight} />
-                </NeumorphicButton>
+                <View style={styles.headerActions}>
+                  <NeumorphicButton
+                    onPress={() => {
+                      void handleShareApp();
+                    }}
+                    accessibilityLabel={`Bagikan ${activeApp.name}`}
+                    tone="light"
+                    variant="raised"
+                    borderRadius={RADII.pill}
+                    contentStyle={styles.closeIconButton}
+                  >
+                    <Ionicons
+                      name="share-social-outline"
+                      size={17}
+                      color={COLORS.textOnLight}
+                    />
+                  </NeumorphicButton>
+
+                  <NeumorphicButton
+                    onPress={handleRequestClose}
+                    accessibilityLabel="Tutup"
+                    tone="light"
+                    variant="raised"
+                    borderRadius={RADII.pill}
+                    contentStyle={styles.closeIconButton}
+                  >
+                    <Ionicons name="close" size={18} color={COLORS.textOnLight} />
+                  </NeumorphicButton>
+                </View>
               </View>
             </View>
 
@@ -242,6 +289,30 @@ export function AppDetailSheet({
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
               >
+                {visibleScreenshots.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.screenshotsRow}
+                  >
+                    {visibleScreenshots.map((uri) => (
+                      <View key={uri} style={styles.screenshotFrame}>
+                        <Image
+                          source={{ uri }}
+                          style={styles.screenshotImage}
+                          resizeMode="cover"
+                          onError={() => {
+                            setFailedScreenshots((prev) => ({
+                              ...prev,
+                              [uri]: true,
+                            }));
+                          }}
+                        />
+                      </View>
+                    ))}
+                  </ScrollView>
+                ) : null}
+
                 {/* 1. APA YANG BARU? */}
                 <View style={styles.block}>
                   <View style={styles.whatsNewTitleRow}>
@@ -306,6 +377,18 @@ export function AppDetailSheet({
                       {formatIsoDate(activeApp.updatedAt)}
                     </Text>
                   </View>
+                  {typeof activeApp.fileSizeBytes === 'number' &&
+                  activeApp.fileSizeBytes > 0 ? (
+                    <>
+                      <View style={styles.metaDivider} />
+                      <View style={styles.metaRow}>
+                        <Text style={styles.metaLabel}>Ukuran</Text>
+                        <Text style={styles.metaValue}>
+                          {formatBytes(activeApp.fileSizeBytes)}
+                        </Text>
+                      </View>
+                    </>
+                  ) : null}
                   <View style={styles.metaDivider} />
                   <View style={styles.metaRow}>
                     <Text style={styles.metaLabel}>Paket</Text>
@@ -445,9 +528,31 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     flexShrink: 1,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
   closeIconButton: {
     width: 36,
     height: 36,
+  },
+  screenshotsRow: {
+    gap: SPACING.sm,
+    paddingRight: SPACING.xs,
+  },
+  screenshotFrame: {
+    width: 132,
+    height: 232,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+    backgroundColor: COLORS.darkSurface,
+    overflow: 'hidden',
+  },
+  screenshotImage: {
+    width: '100%',
+    height: '100%',
   },
   darkPanel: {
     backgroundColor: COLORS.canvasDark,

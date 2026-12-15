@@ -17,6 +17,10 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
 - **Toleransi Skema & Validasi Parsial**:
   - Nilai `status` rilis standar adalah `'stable'` (`AppStatus = 'development' | 'beta' | 'stable' | 'production'`).
   - Validasi manifest (`sanitizeRegistryApp()` dan `parseAndNormalizeRegistry()` di `src/services/registryService.ts`) **dilarang** menggagalkan seluruh fetch menjadi status `Offline` hanya karena satu entri di `apps` tidak valid atau memakai `status` tak dikenal. Saring entri yang valid, catat `console.warn` untuk item yang dilewati, dan berikan fallback `status` ke `'stable'` serta fallback aman untuk field opsional (`iconUrl`, `description`, `changelog`, `whatsNew`).
+  - **Kompatibilitas Mundur Field Opsional**: Field opsional pada entri aplikasi (`screenshots`, `fileSizeBytes`, `sha256`, `channel?: 'stable' | 'beta'`) dan root registry (`announcement?: { message: string; active?: boolean } | null`) **wajib** tetap opsional agar entri registry lama tanpa field tersebut berjalan normal.
+  - **Filter Saluran Beta & Keamanan APK**: Saat preferensi `includeBeta` bernilai `false`, sembunyikan entri ber-channel `'beta'` melalui `filterVisibleCatalogApps()` kecuali paket aplikasi tersebut sudah terpasang di perangkat. Jika `app.sha256` tersedia, verifikasi checksum SHA-256 via `expo-crypto` di `src/services/apkInstallerService.ts` dan hapus file korup sebelum memicu installer sistem.
+- **Notifikasi Pembaruan Latar Belakang**:
+  - Tugas pengecekan berkala (`src/services/backgroundUpdateService.ts`) menggunakan `expo-task-manager`, `expo-background-fetch`, dan `expo-notifications`, dengan fallback aman agar aplikasi tidak crash di Expo Go maupun lingkungan non-native.
 - **Self-Update ArtDock**:
   - Paket ArtDock sendiri (`com.artdock.station` dari `app.json`) dipisahkan ke `selfAppEntry` oleh `partitionRegistryApps()` (`src/services/registryService.ts`), disembunyikan dari daftar `AppCard` utama di `DashboardScreen.tsx`, serta tidak ikut dihitung pada badge angka tab filter (`Semua`, `Terpasang`, `Update`).
 - **Deteksi & Kontrol Self-Update**:
@@ -53,6 +57,7 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
     - Status sinkronisasi singkat (`Terhubung • Baru saja`, `5m lalu`, `2j lalu`) disertai pesan diagnostik ringkas bila offline.
     - Format versi pada kartu metadata: `vX.Y.Z • Build N` (atau `Belum terpasang`).
     - Gunakan label singkat **`Paket`** (bukan `Package ID`) dengan nilai monospace.
+    - Sembunyikan elemen opsional secara bersih saat data tidak tersedia dan hindari tombol/teks berlebihan: tampilkan banner pengumuman hanya saat `announcement?.active` dan `message` tidak kosong, galeri screenshot hanya saat `screenshots` tersedia, baris `"Ukuran"` hanya saat `fileSizeBytes` tersedia, tombol ikon `Share` ringkas tanpa label teks, serta progres unduhan (`XX% • YY.Y MB`) menyatu di label tombol aksi tanpa menambah baris teks baru.
   - Untuk `Image` ikon pada `AppCard.tsx` dan `AppDetailSheet.tsx`, selalu tangani string `iconUrl` kosong atau gagal muat dengan fallback monogram inisial.
 
 ---

@@ -18,6 +18,7 @@ import {
   type ApkCacheStats,
   clearApkCache,
   formatBytes,
+  formatInstallProgressLabel,
   getApkCacheStats,
   openUnknownAppsSettings,
 } from '../services/apkInstallerService';
@@ -44,6 +45,7 @@ interface SettingsModalProps {
   onPressSelfUpdate: (app: RegistryApp) => void;
   onClose: () => void;
   onToggleAutoCheckUpdates: (enabled: boolean) => Promise<void>;
+  onToggleIncludeBeta: (enabled: boolean) => Promise<void>;
   onRefreshInstallPermission: () => Promise<void>;
   onApkCacheCleared: (deletedCount: number, freedBytes: number) => void;
 }
@@ -112,6 +114,7 @@ export function SettingsModal({
   onPressSelfUpdate,
   onClose,
   onToggleAutoCheckUpdates,
+  onToggleIncludeBeta,
   onRefreshInstallPermission,
   onApkCacheCleared,
 }: SettingsModalProps) {
@@ -179,13 +182,13 @@ export function SettingsModal({
   }`;
   const isSelfBusy = Boolean(selfInstallProgress);
   const selfPercentage = selfInstallProgress
-    ? Math.round(selfInstallProgress.progress * 100)
+    ? Math.max(0, Math.min(100, Math.round(selfInstallProgress.progress * 100)))
     : 0;
   const selfUpdateDisabled = isSelfBusy || isAnotherInstallBusy;
-  const selfUpdateButtonLabel = isSelfBusy
-    ? selfInstallProgress?.phase === 'downloading'
-      ? `Mengunduh ${selfPercentage}%`
-      : 'Membuka Installer...'
+  const selfUpdateButtonLabel = selfInstallProgress
+    ? formatInstallProgressLabel(selfInstallProgress, {
+        installing: 'Membuka Installer...',
+      })
     : selfAppEntry
       ? `Perbarui ke v${selfAppEntry.version}`
       : 'Perbarui';
@@ -453,6 +456,25 @@ export function SettingsModal({
                       void onToggleAutoCheckUpdates(value);
                     }}
                     accessibilityLabel="Periksa pembaruan otomatis"
+                  />
+                </View>
+
+                <View style={styles.divider} />
+
+                <View style={styles.preferenceRow}>
+                  <View style={styles.preferenceTextBlock}>
+                    <Text style={styles.preferenceLabel}>Ikuti rilis beta</Text>
+                    <Text style={styles.preferenceSublabel}>
+                      Tampilkan versi uji coba lebih awal.
+                    </Text>
+                  </View>
+
+                  <EditorialPillSwitch
+                    value={preferences.includeBeta}
+                    onValueChange={(value) => {
+                      void onToggleIncludeBeta(value);
+                    }}
+                    accessibilityLabel="Ikuti rilis beta"
                   />
                 </View>
 

@@ -3,6 +3,13 @@
  */
 export type AppStatus = 'development' | 'beta' | 'stable' | 'production';
 
+export type AppReleaseChannel = 'stable' | 'beta';
+
+export interface RegistryAnnouncement {
+  message: string;
+  active?: boolean;
+}
+
 /**
  * Schema for a single application entry in `artdock-registry.json`.
  */
@@ -30,8 +37,14 @@ export interface RegistryApp {
   /** Release notes / changelog text for the current build. */
   changelog: string;
   /** ISO-8601 timestamp string indicating the latest release update. */
+  screenshots?: string[];
+  fileSizeBytes?: number;
+  sha256?: string;
+  channel?: AppReleaseChannel;
   updatedAt: string;
 }
+
+export type AppEntry = RegistryApp;
 
 /**
  * Root structure of the central `artdock-registry.json` manifest.
@@ -41,6 +54,7 @@ export interface ArtDockRegistry {
   registryName: string;
   sourceRepo: string;
   lastUpdated: string;
+  announcement?: RegistryAnnouncement | null;
   apps: RegistryApp[];
 }
 
@@ -84,6 +98,7 @@ export interface RegistrySyncState {
 
 export interface ArtDockPreferences {
   autoCheckUpdatesOnLaunch: boolean;
+  includeBeta: boolean;
 }
 
 export interface CachedRegistryPayload {
@@ -98,4 +113,6 @@ export interface AppInstallProgress {
   phase: AppInstallPhase;
   /** Normalized progress in range `0..1`. */
   progress: number;
+  bytesWritten?: number;
+  totalBytesExpected?: number;
 }

@@ -1,15 +1,55 @@
+import * as Crypto from 'expo-crypto';
+import { File as ExpoFile } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform } from 'react-native';
 import appConfig from '../../app.json';
 import type { RegistryApp } from '../types/registry';
 
-export type DownloadProgressHandler = (progress: number) => void;
+export type DownloadProgressHandler = (
+  progress: number,
+  bytesWritten?: number,
+  totalBytesExpected?: number,
+) => void;
+
+/**
+ * Formats an active download/install label, including transferred megabytes
+ * when byte progress is available (e.g. `42% • 18.4 MB`).
+ */
+export function formatInstallProgressLabel(
+  installProgress: {
+    phase: 'downloading' | 'installing';
+    progress: number;
+    bytesWritten?: number;
+  },
+  labels?: {
+    installing?: string;
+  },
+): string {
+  if (installProgress.phase === 'installing') {
+    return labels?.installing ?? 'Membuka Installer...';
+  }
+
+  const percentage = Math.max(
+    0,
+    Math.min(100, Math.round(installProgress.progress * 100)),
+  );
+  if (
+    typeof installProgress.bytesWritten === 'number' &&
+    Number.isFinite(installProgress.bytesWritten) &&
+    installProgress.bytesWritten > 0
+  ) {
+    return `${percentage}% • ${formatBytes(installProgress.bytesWritten)}`;
+  }
+
+  return `Mengunduh ${percentage}%`;
+}
 
 export type ApkInstallErrorCode =
   | 'UNSUPPORTED_PLATFORM'
   | 'CACHE_UNAVAILABLE'
   | 'DOWNLOAD_FAILED'
+  | 'CHECKSUM_MISMATCH'
   | 'PERMISSION_DENIED'
   | 'INSTALLER_FAILED';
 
@@ -213,6 +253,65 @@ export async function openUnknownAppsSettings(
  * `FileSystem.cacheDirectory`, reports progress from `0` to `1`, converts the
  * path into a `content://` URI, and launches the Android system package installer.
  */
+async function computeFileSha256Hex(fileUri: string): Promise<string> {
+  const apkFile = new ExpoFile(fileUri);
+  const bytes = await apkFile.bytes();
+  const digestBuffer = await Crypto.digest(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    bytes,
+  );
+  return Array.from(new Uint8Array(digestBuffer))
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+async function verifyDownloadedApkSha256(
+  fileUri: string,
+  expectedSha256: string,
+  appName: string,
+): Promise<void> {
+  const normalizedExpected = expectedSha256
+    .trim()
+    .replace(/^sha256:/i, '')
+    .toLowerCase();
+
+  if (!normalizedExpected) {
+    return;
+  }
+
+  const removeCorruptApk = async () => {
+    await FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(() => {});
+  };
+
+  if (!/^[a-f0-9]{64}$/.test(normalizedExpected)) {
+    await removeCorruptApk();
+    throw new ApkInstallError(
+      `Checksum SHA-256 untuk ${appName} di registry tidak valid. Instalasi dibatalkan.`,
+      'CHECKSUM_MISMATCH',
+    );
+  }
+
+  let actualHash: string;
+  try {
+    actualHash = await computeFileSha256Hex(fileUri);
+  } catch (error) {
+    await removeCorruptApk();
+    const detail = error instanceof Error ? ` (${error.message})` : '';
+    throw new ApkInstallError(
+      `Gagal memverifikasi checksum SHA-256 file APK ${appName}${detail}. File dihapus demi keamanan.`,
+      'CHECKSUM_MISMATCH',
+    );
+  }
+
+  if (actualHash.toLowerCase() !== normalizedExpected) {
+    await removeCorruptApk();
+    throw new ApkInstallError(
+      `Checksum SHA-256 APK ${appName} tidak cocok. File APK yang rusak telah dihapus.`,
+      'CHECKSUM_MISMATCH',
+    );
+  }
+}
+
 export async function downloadAndInstallApk(
   app: RegistryApp,
   onProgress?: DownloadProgressHandler,
@@ -243,6 +342,8 @@ export async function downloadAndInstallApk(
             totalBytesWritten,
             totalBytesExpectedToWrite,
           ),
+          totalBytesWritten,
+          totalBytesExpectedToWrite,
         );
       },
     );
@@ -279,6 +380,14 @@ export async function downloadAndInstallApk(
   }
 
   try {
+    if (app.sha256) {
+      await verifyDownloadedApkSha256(
+        downloadedUri,
+        app.sha256,
+        app.name,
+      );
+    }
+
     onInstallerOpening?.();
     const contentUri = await FileSystem.getContentUriAsync(downloadedUri);
     return await IntentLauncher.startActivityAsync(

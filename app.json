@@ -30,7 +30,15 @@
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
-      "./plugins/withAndroidBridge"
+      "./plugins/withAndroidBridge",
+      [
+        "expo-notifications",
+        {
+          "color": "#111317",
+          "defaultChannel": "artdock-updates",
+          "enableRemoteNotifications": false
+        }
+      ]
     ],
     "extra": {
       "eas": {

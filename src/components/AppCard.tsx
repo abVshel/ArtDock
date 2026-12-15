@@ -8,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { formatInstallProgressLabel } from '../services/apkInstallerService';
 import {
   ACTION_BUTTON_META,
   COLORS,
@@ -51,14 +52,14 @@ export function AppCard({
 
   const isBusy = Boolean(installProgress);
   const percentage = installProgress
-    ? Math.round(installProgress.progress * 100)
+    ? Math.max(0, Math.min(100, Math.round(installProgress.progress * 100)))
     : 0;
   const buttonDisabled = isBusy || (isAnyBusy && action !== 'open');
 
-  const primaryButtonLabel = isBusy
-    ? installProgress?.phase === 'downloading'
-      ? `Mengunduh ${percentage}%`
-      : 'Installer...'
+  const primaryButtonLabel = installProgress
+    ? formatInstallProgressLabel(installProgress, {
+        installing: 'Installer...',
+      })
     : actionMeta.label;
 
   const isPrimaryAction = action === 'install' || action === 'update';
@@ -236,7 +237,7 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     paddingHorizontal: 14,
     minWidth: 84,
-    maxWidth: 156,
+    maxWidth: 168,
   },
   actionButtonText: {
     fontSize: 12.5,

@@ -15,6 +15,7 @@ const PREFERENCES_FILENAME = 'artdock-preferences.json';
 
 export const DEFAULT_PREFERENCES: ArtDockPreferences = {
   autoCheckUpdatesOnLaunch: true,
+  includeBeta: false,
 };
 
 function getDocumentFileUri(fileName: string): string | null {
@@ -78,6 +79,10 @@ export async function loadPreferences(): Promise<ArtDockPreferences> {
       typeof stored?.autoCheckUpdatesOnLaunch === 'boolean'
         ? stored.autoCheckUpdatesOnLaunch
         : DEFAULT_PREFERENCES.autoCheckUpdatesOnLaunch,
+    includeBeta:
+      typeof stored?.includeBeta === 'boolean'
+        ? stored.includeBeta
+        : DEFAULT_PREFERENCES.includeBeta,
   };
 }
 

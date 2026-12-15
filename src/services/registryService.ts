@@ -168,6 +168,11 @@ function sanitizeRegistryApp(entry: unknown, index: number): RegistryApp | null 
       ? app.updatedAt.trim()
       : new Date().toISOString();
 
+  const screenshots = normalizeScreenshots(app.screenshots);
+  const fileSizeBytes = normalizeFileSizeBytes(app.fileSizeBytes);
+  const sha256 = normalizeSha256(app.sha256);
+  const channel = normalizeChannel(app.channel);
+
   return {
     id,
     name,
@@ -180,6 +185,10 @@ function sanitizeRegistryApp(entry: unknown, index: number): RegistryApp | null 
     iconUrl,
     whatsNew,
     changelog,
+    ...(screenshots ? { screenshots } : {}),
+    ...(fileSizeBytes !== undefined ? { fileSizeBytes } : {}),
+    ...(sha256 ? { sha256 } : {}),
+    ...(channel ? { channel } : {}),
     updatedAt,
   };
 }
@@ -249,6 +258,7 @@ function parseAndNormalizeRegistry(raw: unknown): ArtDockRegistry {
     registryName,
     sourceRepo,
     lastUpdated,
+    announcement: normalizeAnnouncement(candidate.announcement),
     apps: validApps,
   };
 }
@@ -277,6 +287,83 @@ export function resolveAppAction(
   }
 
   return installed.versionName === app.version ? 'open' : 'update';
+}
+
+function normalizeScreenshots(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+
+  const urls = raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((url) => /^https?:\/\/.+/i.test(url));
+
+  return urls.length > 0 ? urls : undefined;
+}
+
+function normalizeFileSizeBytes(raw: unknown): number | undefined {
+  const numeric =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string' && raw.trim().length > 0
+        ? Number(raw.trim())
+        : NaN;
+
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return undefined;
+  }
+
+  return Math.round(numeric);
+}
+
+function normalizeSha256(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+
+  const normalized = raw.trim().replace(/^sha256:/i, '').toLowerCase();
+  if (!normalized) {
+    return undefined;
+  }
+
+  if (!/^[a-f0-9]{64}$/.test(normalized)) {
+    console.warn('[ArtDockRegistry] Malformed sha256 value encountered in registry.');
+  }
+
+  return normalized;
+}
+
+function normalizeChannel(raw: unknown): RegistryApp['channel'] {
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'beta' || normalized === 'stable') {
+    return normalized;
+  }
+
+  return undefined;
+}
+
+function normalizeAnnouncement(raw: unknown): ArtDockRegistry['announcement'] {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+
+  const candidate = raw as Record<string, unknown>;
+  const message =
+    typeof candidate.message === 'string' ? candidate.message.trim() : '';
+
+  if (!message) {
+    return null;
+  }
+
+  return {
+    message,
+    active: typeof candidate.active === 'boolean' ? candidate.active : true,
+  };
 }
 
 /**
@@ -382,6 +469,24 @@ export function hasSelfAppUpdate(
     resolveAppAction(selfAppEntry, {
       [selfAppEntry.id]: selfInstalledRecord,
     }) === 'update'
+  );
+}
+
+/**
+ * Hides entries explicitly tagged with `channel: 'beta'` when beta opt-in is
+ * disabled, unless that app package is already installed on the device.
+ */
+export function filterVisibleCatalogApps(
+  catalogApps: RegistryApp[],
+  installedApps: InstalledAppsMap,
+  includeBeta: boolean,
+): RegistryApp[] {
+  if (includeBeta) {
+    return catalogApps;
+  }
+
+  return catalogApps.filter(
+    (app) => app.channel !== 'beta' || Boolean(installedApps[app.id]),
   );
 }
 
