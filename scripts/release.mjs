@@ -1,10 +1,9 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+﻿import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 
 const VALID_BUMP_TYPES = new Set(['patch', 'minor', 'major']);
-const ACTIONS_URL = 'https://github.com/abVshel/ArtDock/actions';
 
 function parseArgs(argv) {
   let bumpType = 'patch';
@@ -45,12 +44,8 @@ function bumpSemver(currentVersion, bumpType) {
   const minor = Number(match[2]);
   const patch = Number(match[3]);
 
-  if (bumpType === 'major') {
-    return `${major + 1}.0.0`;
-  }
-  if (bumpType === 'minor') {
-    return `${major}.${minor + 1}.0`;
-  }
+  if (bumpType === 'major') return `${major + 1}.0.0`;
+  if (bumpType === 'minor') return `${major}.${minor + 1}.0`;
   return `${major}.${minor}.${patch + 1}`;
 }
 
@@ -59,6 +54,19 @@ function runGit(args, options = {}) {
     encoding: 'utf8',
     stdio: options.capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
   });
+}
+
+function resolveActionsUrl() {
+  try {
+    const remote = runGit(['remote', 'get-url', 'origin'], { capture: true }).trim();
+    const match = remote.match(/github\.com[:/]([^/]+\/[^/.]+)(?:\.git)?$/i);
+    if (match) {
+      return `https://github.com/${match[1]}/actions`;
+    }
+  } catch {
+    // Abaikan jika remote origin belum diset
+  }
+  return 'https://github.com/abVshel';
 }
 
 function runTypecheck() {
@@ -78,9 +86,7 @@ function runTypecheck() {
         shell: true,
       });
 
-  if (result.error) {
-    throw result.error;
-  }
+  if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error('Validasi TypeScript (npx tsc --noEmit) gagal.');
   }
@@ -119,6 +125,9 @@ function main() {
     throw new Error('expo.extra.eas.projectId wajib terisi di app.json.');
   }
 
+  const appName = String(expo.name || pkgJson.name || 'App');
+  const actionsUrl = resolveActionsUrl();
+
   const oldVersion = String(expo.version || '1.0.0');
   const oldVersionCode = Number(expo.android.versionCode || 0);
   if (!Number.isInteger(oldVersionCode) || oldVersionCode <= 0) {
@@ -131,7 +140,6 @@ function main() {
   const newVersionCode = oldVersionCode + 1;
   const tagName = `v${newVersion}`;
 
-  // Ensure target tag does not already exist locally before writing files.
   const existingTagCheck = spawnSync(
     'git',
     ['rev-parse', '-q', '--verify', `refs/tags/${tagName}`],
@@ -142,7 +150,7 @@ function main() {
   }
 
   console.log(
-    `\nMenyiapkan rilis (${bumpType})${dryRun ? ' [DRY RUN]' : ''}: v${oldVersion} (build ${oldVersionCode}) -> ${tagName} (build ${newVersionCode})\n`,
+    `\nMenyiapkan rilis ${appName} (${bumpType})${dryRun ? ' [DRY RUN]' : ''}: v${oldVersion} (build ${oldVersionCode}) -> ${tagName} (build ${newVersionCode})\n`,
   );
 
   expo.version = newVersion;
@@ -188,11 +196,11 @@ function main() {
   }
 
   console.log('\n========================================');
-  console.log(dryRun ? 'Dry-run rilis ArtDock selesai!' : 'Rilis ArtDock berhasil dikirim!');
+  console.log(dryRun ? `Dry-run rilis ${appName} selesai!` : `Rilis ${appName} berhasil dikirim!`);
   console.log(`Versi      : v${oldVersion} -> ${tagName}`);
   console.log(`Build Code : ${oldVersionCode} -> ${newVersionCode}`);
   console.log(`Tag        : ${tagName}`);
-  console.log(`Actions    : ${ACTIONS_URL}`);
+  console.log(`Actions    : ${actionsUrl}`);
   console.log('========================================\n');
 }
 
