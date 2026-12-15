@@ -77,3 +77,14 @@ Dokumen ini berisi aturan arsitektur, standar UI/UX, dan protokol rilis yang **w
      npx expo export --platform android
      ```
    - Jika mengubah `.github/workflows/*.yml`, `plugins/withAndroidBridge.js`, atau kode native di `modules/android-package-bridge/`, validasi juga sintaks YAML serta `npx expo prebuild --platform android --clean`.
+
+---
+
+## 4. Onboarding Proyek Lintas Bahasa (`npm run register-app`)
+
+- **CLI Pendaftaran (`scripts/register-app.mjs`)**:
+  - Gunakan `npm run register-app` (memakai modul bawaan `node:readline/promises`, tanpa menambah dependency eksternal) untuk mendaftarkan proyek baru ke `abVshel/artdock-registry` dan memasang `.github/workflows/publish-artdock.yml` di direktori proyek target.
+  - Jangan pernah melakukan hardcode token GitHub di dalam skrip; pembacaan token untuk push otomatis hanya melalui `ARTDOCK_REGISTRY_TOKEN`, `GITHUB_TOKEN`, atau `.env.local` yang terdaftar di `.gitignore`.
+- **Template Workflow Modular (`templates/workflows/`)**:
+  - Gunakan 4 template resmi sesuai tech stack target: `expo.yml`, `kotlin.yml`, `flutter.yml`, dan `godot.yml`.
+  - Setiap template wajib menghitung `fileSizeBytes` & `sha256` APK, membuat GitHub Release, dan melakukan upsert ke `abVshel/artdock-registry` menggunakan secret `ARTDOCK_REGISTRY_TOKEN` dengan menyebarkan (`...previous`) entri sebelumnya agar field opsional (`screenshots`, `iconUrl`, dll.) tidak terhapus.

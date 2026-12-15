@@ -1,0 +1,354 @@
+# ==============================================================================
+# ArtDock CI/CD Publish Workflow — Expo / React Native
+# ==============================================================================
+# Secrets wajib di Repository Settings -> Secrets and variables -> Actions:
+#   - EXPO_TOKEN            : Access token Expo / EAS (https://expo.dev)
+#   - ARTDOCK_REGISTRY_TOKEN: GitHub PAT (Contents: Read & write pada __REGISTRY_REPO__)
+# ==============================================================================
+
+name: Publish to ArtDock (Expo)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag rilis (opsional, default otomatis dari versi app.json)'
+        required: false
+        default: ''
+        type: string
+      channel:
+        description: 'Saluran rilis (stable atau beta)'
+        required: false
+        default: '__APP_CHANNEL__'
+        type: choice
+        options:
+          - stable
+          - beta
+      whats_new:
+        description: 'Ringkasan fitur baru (opsional, pisahkan baris baru atau titik koma)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  APP_ID: '__APP_ID__'
+  APP_NAME: '__APP_NAME__'
+  APP_DESCRIPTION: '__APP_DESCRIPTION__'
+  DEFAULT_CHANNEL: '__APP_CHANNEL__'
+  REGISTRY_REPO: '__REGISTRY_REPO__'
+  REGISTRY_BRANCH: main
+  REGISTRY_FILE: artdock-registry.json
+  EAS_PROFILE: preview
+  APK_OUTPUT: '__APK_FILENAME__'
+
+jobs:
+  build-and-publish:
+    name: Build APK (Expo) & Publish to ArtDock
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configure Android SDK and accept licenses
+        shell: bash
+        run: |
+          ANDROID_SDK_DIR="/usr/local/lib/android/sdk"
+          echo "ANDROID_HOME=${ANDROID_SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_DIR}" >> "$GITHUB_ENV"
+          echo "${ANDROID_SDK_DIR}/platform-tools" >> "$GITHUB_PATH"
+          yes | "${ANDROID_SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Setup Expo & EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          packager: npm
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Build Android APK via EAS Local
+        run: npx eas-cli build --platform android --profile "$EAS_PROFILE" --local --non-interactive --output "./$APK_OUTPUT"
+
+      - name: Calculate APK size, checksum, and release metadata
+        id: release_meta
+        shell: bash
+        env:
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_WHATS_NEW: ${{ inputs.whats_new }}
+        run: |
+          if [ ! -f "$APK_OUTPUT" ]; then
+            echo "File APK tidak ditemukan: $APK_OUTPUT" >&2
+            exit 1
+          fi
+
+          FILE_SIZE_BYTES=$(wc -c < "$APK_OUTPUT" | tr -d '[:space:]')
+          APK_SHA256=$(sha256sum "$APK_OUTPUT" | awk '{print tolower($1)}')
+
+          node << 'EOF'
+          const fs = require('fs');
+          const { execSync } = require('child_process');
+
+          let appJson = {};
+          if (fs.existsSync('app.json')) {
+            appJson = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          }
+          const expo = appJson.expo || {};
+          const android = expo.android || {};
+
+          const appId = android.package || process.env.APP_ID;
+          const appName = expo.name || process.env.APP_NAME || appId;
+          const appDescription = expo.description || process.env.APP_DESCRIPTION;
+          const channel = (process.env.INPUT_CHANNEL || process.env.DEFAULT_CHANNEL || 'stable').toLowerCase() === 'beta'
+            ? 'beta'
+            : 'stable';
+
+          let tag;
+          if (process.env.GITHUB_REF_TYPE === 'tag') {
+            tag = process.env.GITHUB_REF_NAME;
+          } else if (process.env.INPUT_TAG_NAME && process.env.INPUT_TAG_NAME.trim()) {
+            tag = process.env.INPUT_TAG_NAME.trim();
+          } else {
+            const fallbackVer = expo.version || '1.0.0';
+            tag = `v${fallbackVer}-build.${process.env.GITHUB_RUN_NUMBER}`;
+          }
+
+          const tagSemverMatch = String(tag).match(/^v?(\d+\.\d+\.\d+)/);
+          const version = tagSemverMatch ? tagSemverMatch[1] : (expo.version || '1.0.0');
+          const buildNumber = Number.isInteger(Number(android.versionCode)) && Number(android.versionCode) > 0
+            ? Number(android.versionCode)
+            : Number(process.env.GITHUB_RUN_NUMBER || 1);
+
+          const rawIconPath =
+            expo.icon ||
+            (android.adaptiveIcon && android.adaptiveIcon.foregroundImage) ||
+            'assets/images/icon.png';
+          const normalizedIconPath = String(rawIconPath).replace(/^\.\//, '');
+          const branch = process.env.GITHUB_DEFAULT_BRANCH || 'main';
+          const iconUrl = fs.existsSync(normalizedIconPath)
+            ? `https://raw.githubusercontent.com/${process.env.GITHUB_REPOSITORY}/${branch}/${normalizedIconPath}`
+            : '';
+
+          let tags = [];
+          try {
+            tags = execSync('git tag -l "v*" --sort=-v:refname', { encoding: 'utf8' })
+              .split(/\r?\n/)
+              .map((item) => item.trim())
+              .filter((item) => item.length > 0 && item !== tag);
+          } catch {
+            tags = [];
+          }
+
+          const prevTag = tags[0] || '';
+          const gitLogCmd = prevTag
+            ? `git log ${prevTag}..HEAD --no-merges --pretty=format:%s`
+            : 'git log -n 20 --no-merges --pretty=format:%s';
+          let commitSubjects = [];
+          try {
+            commitSubjects = execSync(gitLogCmd, { encoding: 'utf8' })
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
+          } catch {
+            commitSubjects = [];
+          }
+
+          function cleanSubject(subject) {
+            const cleaned = subject
+              .replace(/^(feat|fix|chore|refactor|perf|docs|style|build|ci|test|revert)(\([^)]+\))?!?:\s*/i, '')
+              .trim();
+            return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
+          }
+
+          function isTechnicalNoise(text) {
+            return (
+              !text ||
+              /^v?\d+\.\d+\.\d+(-[^\s]+)?$/i.test(text) ||
+              /\bbump(?:\s+\w+){0,2}\s+version\b/i.test(text) ||
+              /\bversion\s+bump\b/i.test(text) ||
+              /\bupdate\s+(?:github\s+)?workflows?\b/i.test(text) ||
+              /\bmerge\s+(?:branch|pull\s+request)\b/i.test(text) ||
+              /\.github\/workflows\b/i.test(text) ||
+              /^update\s+artdock-registry(?:\.json)?\b/i.test(text)
+            );
+          }
+
+          let whatsNew = [];
+          const manualWhatsNew = (process.env.INPUT_WHATS_NEW || '').trim();
+          if (manualWhatsNew) {
+            whatsNew = manualWhatsNew
+              .split(/\r?\n|;/)
+              .map((line) => line.replace(/^[•\-*\s]+/, '').trim())
+              .filter((line) => !isTechnicalNoise(line))
+              .slice(0, 4);
+          } else {
+            const featFix = commitSubjects.filter((s) => /^(feat|fix)(\([^)]+\))?!?:/i.test(s));
+            const source = featFix.length > 0 ? featFix : commitSubjects;
+            for (const subject of source) {
+              const cleaned = cleanSubject(subject);
+              if (!isTechnicalNoise(cleaned) && !whatsNew.includes(cleaned)) {
+                whatsNew.push(cleaned);
+              }
+              if (whatsNew.length >= 4) break;
+            }
+          }
+
+          if (whatsNew.length === 0) {
+            whatsNew = [`Pembaruan stabilitas dan peningkatan performa aplikasi ${appName} ${version}.`];
+          }
+
+          const changelog = commitSubjects.length > 0
+            ? commitSubjects.map((line) => `• ${line}`).join('\n')
+            : `• Rilis ${appName} ${tag}`;
+
+          fs.writeFileSync('_release-whats-new.json', JSON.stringify(whatsNew, null, 2), 'utf8');
+          fs.writeFileSync('_release-changelog.txt', changelog, 'utf8');
+
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `tag=${tag}\n`);
+          fs.appendFileSync(out, `app_id=${appId}\n`);
+          fs.appendFileSync(out, `app_name=${appName}\n`);
+          fs.appendFileSync(out, `description=${String(appDescription).replace(/\r?\n/g, ' ')}\n`);
+          fs.appendFileSync(out, `version=${version}\n`);
+          fs.appendFileSync(out, `build_number=${buildNumber}\n`);
+          fs.appendFileSync(out, `channel=${channel}\n`);
+          fs.appendFileSync(out, `icon_url=${iconUrl}\n`);
+          EOF
+
+          {
+            echo "file_size_bytes=${FILE_SIZE_BYTES}"
+            echo "sha256=${APK_SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.app_name }} ${{ steps.release_meta.outputs.tag }}
+          body_path: _release-changelog.txt
+          files: ./${{ env.APK_OUTPUT }}
+          prerelease: ${{ steps.release_meta.outputs.channel == 'beta' }}
+
+      - name: Checkout ArtDock central registry
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REGISTRY_REPO }}
+          ref: ${{ env.REGISTRY_BRANCH }}
+          token: ${{ secrets.ARTDOCK_REGISTRY_TOKEN }}
+          path: _artdock-registry
+          persist-credentials: true
+
+      - name: Update artdock-registry.json
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+          META_APP_ID: ${{ steps.release_meta.outputs.app_id }}
+          META_APP_NAME: ${{ steps.release_meta.outputs.app_name }}
+          META_DESCRIPTION: ${{ steps.release_meta.outputs.description }}
+          META_VERSION: ${{ steps.release_meta.outputs.version }}
+          META_BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+          META_CHANNEL: ${{ steps.release_meta.outputs.channel }}
+          META_ICON_URL: ${{ steps.release_meta.outputs.icon_url }}
+          META_FILE_SIZE_BYTES: ${{ steps.release_meta.outputs.file_size_bytes }}
+          META_SHA256: ${{ steps.release_meta.outputs.sha256 }}
+        run: |
+          node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const registryPath = path.join('_artdock-registry', process.env.REGISTRY_FILE);
+          const nowIso = new Date().toISOString();
+          const whatsNew = JSON.parse(fs.readFileSync('_release-whats-new.json', 'utf8'));
+          const changelog = fs.readFileSync('_release-changelog.txt', 'utf8').trim();
+
+          let registry = {
+            schemaVersion: 1,
+            registryName: 'ArtDock Official Station Registry',
+            sourceRepo: process.env.REGISTRY_REPO,
+            lastUpdated: nowIso,
+            apps: [],
+          };
+
+          if (fs.existsSync(registryPath)) {
+            registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+            if (!Array.isArray(registry.apps)) {
+              registry.apps = [];
+            }
+          }
+
+          const existingIndex = registry.apps.findIndex(
+            (item) => item && item.id === process.env.META_APP_ID,
+          );
+          const previous = existingIndex >= 0 ? registry.apps[existingIndex] : {};
+          const channel = process.env.META_CHANNEL === 'beta' ? 'beta' : 'stable';
+
+          const updatedEntry = {
+            ...previous,
+            id: process.env.META_APP_ID,
+            name: process.env.META_APP_NAME || previous.name,
+            description: process.env.META_DESCRIPTION || previous.description || 'Aplikasi Android terhubung ke ArtDock Station.',
+            version: process.env.META_VERSION,
+            buildNumber: Number(process.env.META_BUILD_NUMBER),
+            status: channel === 'beta' ? 'beta' : 'stable',
+            channel,
+            repoUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}`,
+            apkUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.RELEASE_TAG}/${process.env.APK_OUTPUT}`,
+            iconUrl: previous.iconUrl || process.env.META_ICON_URL || '',
+            fileSizeBytes: Number(process.env.META_FILE_SIZE_BYTES),
+            sha256: process.env.META_SHA256,
+            whatsNew,
+            changelog,
+            updatedAt: nowIso,
+          };
+
+          if (existingIndex >= 0) {
+            registry.apps[existingIndex] = updatedEntry;
+          } else {
+            registry.apps.push(updatedEntry);
+          }
+
+          registry.lastUpdated = nowIso;
+          const serialized = JSON.stringify(registry, null, 2) + '\n';
+          JSON.parse(serialized);
+          fs.writeFileSync(registryPath, serialized, 'utf8');
+          EOF
+
+          cd _artdock-registry
+          git config user.name "artdock-bot"
+          git config user.email "artdock-bot@users.noreply.github.com"
+          git add "$REGISTRY_FILE"
+          if git diff --cached --quiet; then
+            echo "No changes to artdock-registry.json"
+          else
+            git commit -m "chore(registry): update ${META_APP_NAME} to ${RELEASE_TAG}"
+            git pull --rebase origin "$REGISTRY_BRANCH"
+            git push origin "$REGISTRY_BRANCH"
+          fi

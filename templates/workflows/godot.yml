@@ -1,0 +1,389 @@
+# ==============================================================================
+# ArtDock CI/CD Publish Workflow — Godot Engine (Android Export)
+# ==============================================================================
+# Prasyarat di repository proyek Godot:
+#   - Memiliki `project.godot` dan `export_presets.cfg` dengan preset bernama `Android`
+#     (sesuaikan `GODOT_EXPORT_PRESET` dan `GODOT_VERSION` bila berbeda).
+#
+# Secrets wajib di Repository Settings -> Secrets and variables -> Actions:
+#   - ARTDOCK_REGISTRY_TOKEN   : GitHub PAT (Contents: Read & write pada __REGISTRY_REPO__)
+#
+# Secrets opsional untuk signing rilis:
+#   - ANDROID_KEYSTORE_BASE64  : Base64 file keystore (.keystore / .jks)
+#   - ANDROID_KEYSTORE_PASSWORD: Password keystore
+#   - ANDROID_KEY_ALIAS        : Alias kunci signing
+#   - ANDROID_KEY_PASSWORD     : Password key alias
+# ==============================================================================
+
+name: Publish to ArtDock (Godot)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag rilis (opsional, default otomatis dari export_presets.cfg)'
+        required: false
+        default: ''
+        type: string
+      channel:
+        description: 'Saluran rilis (stable atau beta)'
+        required: false
+        default: '__APP_CHANNEL__'
+        type: choice
+        options:
+          - stable
+          - beta
+      whats_new:
+        description: 'Ringkasan fitur baru (opsional, pisahkan baris baru atau titik koma)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  APP_ID: '__APP_ID__'
+  APP_NAME: '__APP_NAME__'
+  APP_DESCRIPTION: '__APP_DESCRIPTION__'
+  DEFAULT_CHANNEL: '__APP_CHANNEL__'
+  REGISTRY_REPO: '__REGISTRY_REPO__'
+  REGISTRY_BRANCH: main
+  REGISTRY_FILE: artdock-registry.json
+  APK_OUTPUT: '__APK_FILENAME__'
+  GODOT_VERSION: '4.3-stable'
+  GODOT_EXPORT_PRESET: 'Android'
+
+jobs:
+  build-and-publish:
+    name: Export APK (Godot) & Publish to ArtDock
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          lfs: true
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configure Android SDK and accept licenses
+        shell: bash
+        run: |
+          ANDROID_SDK_DIR="/usr/local/lib/android/sdk"
+          echo "ANDROID_HOME=${ANDROID_SDK_DIR}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK_DIR}" >> "$GITHUB_ENV"
+          echo "${ANDROID_SDK_DIR}/platform-tools" >> "$GITHUB_PATH"
+          yes | "${ANDROID_SDK_DIR}/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Setup Godot Engine & Export Templates
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: ${{ env.GODOT_VERSION }}
+          include-templates: true
+          use-dotnet: false
+
+      - name: Export and Sign Android APK
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p build/android
+          godot --headless --import --quit || true
+          godot --headless --export-release "$GODOT_EXPORT_PRESET" "build/android/raw-release.apk"
+
+          if [ ! -f "build/android/raw-release.apk" ]; then
+            echo "Export APK Godot gagal: build/android/raw-release.apk tidak ditemukan." >&2
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n 1)
+          "${BUILD_TOOLS_DIR}/zipalign" -p -f 4 "build/android/raw-release.apk" "build/android/aligned-release.apk"
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ./release.keystore
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks ./release.keystore \
+              --ks-pass "pass:${ANDROID_KEYSTORE_PASSWORD}" \
+              --ks-key-alias "${ANDROID_KEY_ALIAS}" \
+              --key-pass "pass:${KEY_PASS}" \
+              --out "./$APK_OUTPUT" \
+              "build/android/aligned-release.apk"
+            rm -f ./release.keystore
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 belum dikonfigurasi; menggunakan debug keystore sementara agar APK tetap dapat diinstal."
+            mkdir -p ~/.android
+            if [ ! -f ~/.android/debug.keystore ]; then
+              keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks ~/.android/debug.keystore \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --out "./$APK_OUTPUT" \
+              "build/android/aligned-release.apk"
+          fi
+
+      - name: Calculate APK size, checksum, and release metadata
+        id: release_meta
+        shell: bash
+        env:
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          INPUT_WHATS_NEW: ${{ inputs.whats_new }}
+        run: |
+          if [ ! -f "$APK_OUTPUT" ]; then
+            echo "File APK tidak ditemukan: $APK_OUTPUT" >&2
+            exit 1
+          fi
+
+          FILE_SIZE_BYTES=$(wc -c < "$APK_OUTPUT" | tr -d '[:space:]')
+          APK_SHA256=$(sha256sum "$APK_OUTPUT" | awk '{print tolower($1)}')
+
+          node << 'EOF'
+          const fs = require('fs');
+          const { execSync } = require('child_process');
+
+          const presetsRaw = fs.existsSync('export_presets.cfg')
+            ? fs.readFileSync('export_presets.cfg', 'utf8')
+            : '';
+          const pkgMatch = presetsRaw.match(/package\/unique_name="([^"]+)"/);
+          const codeMatch = presetsRaw.match(/version\/code=(\d+)/);
+          const nameMatch = presetsRaw.match(/version\/name="([^"]+)"/);
+
+          const appId = (pkgMatch && pkgMatch[1]) || process.env.APP_ID;
+          const appName = process.env.APP_NAME || appId;
+          const appDescription = process.env.APP_DESCRIPTION;
+          const channel = (process.env.INPUT_CHANNEL || process.env.DEFAULT_CHANNEL || 'stable').toLowerCase() === 'beta'
+            ? 'beta'
+            : 'stable';
+
+          let tag;
+          if (process.env.GITHUB_REF_TYPE === 'tag') {
+            tag = process.env.GITHUB_REF_NAME;
+          } else if (process.env.INPUT_TAG_NAME && process.env.INPUT_TAG_NAME.trim()) {
+            tag = process.env.INPUT_TAG_NAME.trim();
+          } else {
+            const fallbackVer = (nameMatch && nameMatch[1]) || '1.0.0';
+            tag = `v${fallbackVer}-build.${process.env.GITHUB_RUN_NUMBER}`;
+          }
+
+          const tagSemverMatch = String(tag).match(/^v?(\d+\.\d+\.\d+)/);
+          const version = tagSemverMatch
+            ? tagSemverMatch[1]
+            : ((nameMatch && nameMatch[1]) || '1.0.0');
+          const parsedCode = codeMatch ? Number(codeMatch[1]) : NaN;
+          const buildNumber = Number.isInteger(parsedCode) && parsedCode > 0
+            ? parsedCode
+            : Number(process.env.GITHUB_RUN_NUMBER || 1);
+
+          let tags = [];
+          try {
+            tags = execSync('git tag -l "v*" --sort=-v:refname', { encoding: 'utf8' })
+              .split(/\r?\n/)
+              .map((item) => item.trim())
+              .filter((item) => item.length > 0 && item !== tag);
+          } catch {
+            tags = [];
+          }
+
+          const prevTag = tags[0] || '';
+          const gitLogCmd = prevTag
+            ? `git log ${prevTag}..HEAD --no-merges --pretty=format:%s`
+            : 'git log -n 20 --no-merges --pretty=format:%s';
+          let commitSubjects = [];
+          try {
+            commitSubjects = execSync(gitLogCmd, { encoding: 'utf8' })
+              .split(/\r?\n/)
+              .map((line) => line.trim())
+              .filter(Boolean);
+          } catch {
+            commitSubjects = [];
+          }
+
+          function cleanSubject(subject) {
+            const cleaned = subject
+              .replace(/^(feat|fix|chore|refactor|perf|docs|style|build|ci|test|revert)(\([^)]+\))?!?:\s*/i, '')
+              .trim();
+            return cleaned ? cleaned.charAt(0).toUpperCase() + cleaned.slice(1) : '';
+          }
+
+          function isTechnicalNoise(text) {
+            return (
+              !text ||
+              /^v?\d+\.\d+\.\d+(-[^\s]+)?$/i.test(text) ||
+              /\bbump(?:\s+\w+){0,2}\s+version\b/i.test(text) ||
+              /\bversion\s+bump\b/i.test(text) ||
+              /\bupdate\s+(?:github\s+)?workflows?\b/i.test(text) ||
+              /\bmerge\s+(?:branch|pull\s+request)\b/i.test(text) ||
+              /\.github\/workflows\b/i.test(text) ||
+              /^update\s+artdock-registry(?:\.json)?\b/i.test(text)
+            );
+          }
+
+          let whatsNew = [];
+          const manualWhatsNew = (process.env.INPUT_WHATS_NEW || '').trim();
+          if (manualWhatsNew) {
+            whatsNew = manualWhatsNew
+              .split(/\r?\n|;/)
+              .map((line) => line.replace(/^[•\-*\s]+/, '').trim())
+              .filter((line) => !isTechnicalNoise(line))
+              .slice(0, 4);
+          } else {
+            const featFix = commitSubjects.filter((s) => /^(feat|fix)(\([^)]+\))?!?:/i.test(s));
+            const source = featFix.length > 0 ? featFix : commitSubjects;
+            for (const subject of source) {
+              const cleaned = cleanSubject(subject);
+              if (!isTechnicalNoise(cleaned) && !whatsNew.includes(cleaned)) {
+                whatsNew.push(cleaned);
+              }
+              if (whatsNew.length >= 4) break;
+            }
+          }
+
+          if (whatsNew.length === 0) {
+            whatsNew = [`Pembaruan stabilitas dan peningkatan performa aplikasi ${appName} ${version}.`];
+          }
+
+          const changelog = commitSubjects.length > 0
+            ? commitSubjects.map((line) => `• ${line}`).join('\n')
+            : `• Rilis ${appName} ${tag}`;
+
+          fs.writeFileSync('_release-whats-new.json', JSON.stringify(whatsNew, null, 2), 'utf8');
+          fs.writeFileSync('_release-changelog.txt', changelog, 'utf8');
+
+          const out = process.env.GITHUB_OUTPUT;
+          fs.appendFileSync(out, `tag=${tag}\n`);
+          fs.appendFileSync(out, `app_id=${appId}\n`);
+          fs.appendFileSync(out, `app_name=${appName}\n`);
+          fs.appendFileSync(out, `description=${String(appDescription).replace(/\r?\n/g, ' ')}\n`);
+          fs.appendFileSync(out, `version=${version}\n`);
+          fs.appendFileSync(out, `build_number=${buildNumber}\n`);
+          fs.appendFileSync(out, `channel=${channel}\n`);
+          EOF
+
+          {
+            echo "file_size_bytes=${FILE_SIZE_BYTES}"
+            echo "sha256=${APK_SHA256}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.app_name }} ${{ steps.release_meta.outputs.tag }}
+          body_path: _release-changelog.txt
+          files: ./${{ env.APK_OUTPUT }}
+          prerelease: ${{ steps.release_meta.outputs.channel == 'beta' }}
+
+      - name: Checkout ArtDock central registry
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.REGISTRY_REPO }}
+          ref: ${{ env.REGISTRY_BRANCH }}
+          token: ${{ secrets.ARTDOCK_REGISTRY_TOKEN }}
+          path: _artdock-registry
+          persist-credentials: true
+
+      - name: Update artdock-registry.json
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release_meta.outputs.tag }}
+          META_APP_ID: ${{ steps.release_meta.outputs.app_id }}
+          META_APP_NAME: ${{ steps.release_meta.outputs.app_name }}
+          META_DESCRIPTION: ${{ steps.release_meta.outputs.description }}
+          META_VERSION: ${{ steps.release_meta.outputs.version }}
+          META_BUILD_NUMBER: ${{ steps.release_meta.outputs.build_number }}
+          META_CHANNEL: ${{ steps.release_meta.outputs.channel }}
+          META_FILE_SIZE_BYTES: ${{ steps.release_meta.outputs.file_size_bytes }}
+          META_SHA256: ${{ steps.release_meta.outputs.sha256 }}
+        run: |
+          node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const registryPath = path.join('_artdock-registry', process.env.REGISTRY_FILE);
+          const nowIso = new Date().toISOString();
+          const whatsNew = JSON.parse(fs.readFileSync('_release-whats-new.json', 'utf8'));
+          const changelog = fs.readFileSync('_release-changelog.txt', 'utf8').trim();
+
+          let registry = {
+            schemaVersion: 1,
+            registryName: 'ArtDock Official Station Registry',
+            sourceRepo: process.env.REGISTRY_REPO,
+            lastUpdated: nowIso,
+            apps: [],
+          };
+
+          if (fs.existsSync(registryPath)) {
+            registry = JSON.parse(fs.readFileSync(registryPath, 'utf8'));
+            if (!Array.isArray(registry.apps)) {
+              registry.apps = [];
+            }
+          }
+
+          const existingIndex = registry.apps.findIndex(
+            (item) => item && item.id === process.env.META_APP_ID,
+          );
+          const previous = existingIndex >= 0 ? registry.apps[existingIndex] : {};
+          const channel = process.env.META_CHANNEL === 'beta' ? 'beta' : 'stable';
+
+          const updatedEntry = {
+            ...previous,
+            id: process.env.META_APP_ID,
+            name: process.env.META_APP_NAME || previous.name,
+            description: process.env.META_DESCRIPTION || previous.description || 'Aplikasi Android terhubung ke ArtDock Station.',
+            version: process.env.META_VERSION,
+            buildNumber: Number(process.env.META_BUILD_NUMBER),
+            status: channel === 'beta' ? 'beta' : 'stable',
+            channel,
+            repoUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}`,
+            apkUrl: `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/download/${process.env.RELEASE_TAG}/${process.env.APK_OUTPUT}`,
+            iconUrl: previous.iconUrl || '',
+            fileSizeBytes: Number(process.env.META_FILE_SIZE_BYTES),
+            sha256: process.env.META_SHA256,
+            whatsNew,
+            changelog,
+            updatedAt: nowIso,
+          };
+
+          if (existingIndex >= 0) {
+            registry.apps[existingIndex] = updatedEntry;
+          } else {
+            registry.apps.push(updatedEntry);
+          }
+
+          registry.lastUpdated = nowIso;
+          const serialized = JSON.stringify(registry, null, 2) + '\n';
+          JSON.parse(serialized);
+          fs.writeFileSync(registryPath, serialized, 'utf8');
+          EOF
+
+          cd _artdock-registry
+          git config user.name "artdock-bot"
+          git config user.email "artdock-bot@users.noreply.github.com"
+          git add "$REGISTRY_FILE"
+          if git diff --cached --quiet; then
+            echo "No changes to artdock-registry.json"
+          else
+            git commit -m "chore(registry): update ${META_APP_NAME} to ${RELEASE_TAG}"
+            git pull --rebase origin "$REGISTRY_BRANCH"
+            git push origin "$REGISTRY_BRANCH"
+          fi
