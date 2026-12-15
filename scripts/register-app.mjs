@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -17,6 +18,32 @@ const REGISTRY_BRANCH = 'main';
 const DEFAULT_APK_FILENAME = 'app-release.apk';
 const PACKAGE_ID_REGEX = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/;
 const SCREENSHOT_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const DEFAULT_EAS_JSON = {
+  cli: {
+    version: '>= 16.0.0',
+    appVersionSource: 'local',
+  },
+  build: {
+    development: {
+      developmentClient: true,
+      distribution: 'internal',
+      android: {
+        buildType: 'apk',
+      },
+    },
+    preview: {
+      distribution: 'internal',
+      android: {
+        buildType: 'apk',
+      },
+    },
+    production: {
+      android: {
+        buildType: 'apk',
+      },
+    },
+  },
+};
 
 const TECH_STACKS = {
   expo: {
@@ -751,6 +778,248 @@ function collectConfigNonInteractive(opts) {
   };
 }
 
+async function askYesNo(rl, question, defaultYes = false) {
+  if (!rl) {
+    return false;
+  }
+  const answer = (await rl.question(question)).trim().toLowerCase();
+  if (!answer) {
+    return defaultYes;
+  }
+  return answer === 'y' || answer === 'yes' || answer === 'ya';
+}
+
+function readExpoProjectId(projectDir) {
+  const appJsonPath = path.join(projectDir, 'app.json');
+  if (!fs.existsSync(appJsonPath)) {
+    return { exists: false, projectId: '' };
+  }
+
+  try {
+    const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
+    const projectId = appJson?.expo?.extra?.eas?.projectId;
+    return {
+      exists: true,
+      projectId: typeof projectId === 'string' ? projectId.trim() : '',
+    };
+  } catch {
+    return { exists: true, projectId: '' };
+  }
+}
+
+function runInteractiveNpxInProject(args, projectDir) {
+  const result = spawnSync('npx', args, {
+    stdio: 'inherit',
+    cwd: projectDir,
+    shell: process.platform === 'win32',
+  });
+  return {
+    ok: !result.error && result.status === 0,
+    status: result.status,
+    error: result.error,
+  };
+}
+
+async function setupExpoProjectAutomation({
+  projectDir,
+  dryRun,
+  nonInteractive,
+  rlState,
+}) {
+  const summary = {
+    easJsonStatus: null,
+    releaseScriptStatus: null,
+    packageScriptStatus: null,
+    projectId: '',
+    easInitStatus: null,
+    easCredentialsStatus: null,
+  };
+
+  // 1. Auto-Setup eas.json
+  const easJsonPath = path.join(projectDir, 'eas.json');
+  if (!fs.existsSync(easJsonPath)) {
+    if (dryRun) {
+      summary.easJsonStatus = 'dry-run-create';
+      console.log(`[DRY RUN] Akan membuat eas.json di: ${easJsonPath}`);
+    } else {
+      fs.writeFileSync(
+        easJsonPath,
+        `${JSON.stringify(DEFAULT_EAS_JSON, null, 2)}\n`,
+        'utf8',
+      );
+      summary.easJsonStatus = 'created';
+      console.log(`[OK] Membuat eas.json di: ${easJsonPath}`);
+    }
+  } else {
+    summary.easJsonStatus = 'exists';
+  }
+
+  // 2. Auto-Copy Generic Release Script & package.json "release"
+  const sourceReleasePath = path.join(ROOT_DIR, 'scripts', 'release.mjs');
+  const targetScriptsDir = path.join(projectDir, 'scripts');
+  const targetReleasePath = path.join(targetScriptsDir, 'release.mjs');
+
+  if (!fs.existsSync(sourceReleasePath)) {
+    console.warn(
+      `[Peringatan] Sumber skrip rilis tidak ditemukan: ${sourceReleasePath}`,
+    );
+  } else if (!fs.existsSync(targetReleasePath)) {
+    if (dryRun) {
+      summary.releaseScriptStatus = 'dry-run-copy';
+      console.log(
+        `[DRY RUN] Akan menyalin scripts/release.mjs ke: ${targetReleasePath}`,
+      );
+    } else {
+      fs.mkdirSync(targetScriptsDir, { recursive: true });
+      fs.copyFileSync(sourceReleasePath, targetReleasePath);
+      summary.releaseScriptStatus = 'copied';
+      console.log(`[OK] Menyalin scripts/release.mjs ke: ${targetReleasePath}`);
+    }
+  } else {
+    summary.releaseScriptStatus = 'exists';
+  }
+
+  const pkgJsonPath = path.join(projectDir, 'package.json');
+  if (fs.existsSync(pkgJsonPath)) {
+    try {
+      const pkgJson = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf8'));
+      const scripts =
+        pkgJson.scripts && typeof pkgJson.scripts === 'object'
+          ? pkgJson.scripts
+          : {};
+
+      if (!scripts.release) {
+        if (dryRun) {
+          summary.packageScriptStatus = 'dry-run-update';
+          console.log(
+            `[DRY RUN] Akan menambahkan "release": "node scripts/release.mjs" ke: ${pkgJsonPath}`,
+          );
+        } else {
+          pkgJson.scripts = {
+            ...scripts,
+            release: 'node scripts/release.mjs',
+          };
+          fs.writeFileSync(
+            pkgJsonPath,
+            `${JSON.stringify(pkgJson, null, 2)}\n`,
+            'utf8',
+          );
+          summary.packageScriptStatus = 'added';
+          console.log(
+            `[OK] Menambahkan script "release" ke: ${pkgJsonPath}`,
+          );
+        }
+      } else {
+        summary.packageScriptStatus = 'exists';
+      }
+    } catch (error) {
+      console.warn(
+        `[Peringatan] Gagal membaca/memperbarui package.json: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+
+  // 3. Auto-Check expo.extra.eas.projectId (eas init)
+  let appCheck = readExpoProjectId(projectDir);
+  summary.projectId = appCheck.projectId;
+
+  const runWithSuspendedReadline = (args) => {
+    const hadRl = Boolean(rlState.current);
+    if (rlState.current) {
+      rlState.current.close();
+      rlState.current = null;
+    }
+    try {
+      return runInteractiveNpxInProject(args, projectDir);
+    } finally {
+      if (hadRl) {
+        rlState.current = createInterface({
+          input: process.stdin,
+          output: process.stdout,
+        });
+      }
+    }
+  };
+
+  if (appCheck.exists && !appCheck.projectId) {
+    if (dryRun) {
+      summary.easInitStatus = 'dry-run-needed';
+      console.log(
+        '[DRY RUN] expo.extra.eas.projectId kosong; akan menawarkan "npx eas-cli init".',
+      );
+    } else if (nonInteractive || !rlState.current) {
+      summary.easInitStatus = 'skipped-non-interactive';
+      console.log(
+        '[Info] expo.extra.eas.projectId belum terisi. Jalankan "npx eas-cli init" di direktori proyek.',
+      );
+    } else {
+      const shouldInit = await askYesNo(
+        rlState.current,
+        'expo.extra.eas.projectId belum terisi di app.json. Jalankan "npx eas-cli init" sekarang? (Y/n): ',
+        true,
+      );
+      if (shouldInit) {
+        console.log(`\nMenjalankan "npx eas-cli init" di ${projectDir}...\n`);
+        const initRes = runWithSuspendedReadline(['eas-cli', 'init']);
+        appCheck = readExpoProjectId(projectDir);
+        summary.projectId = appCheck.projectId;
+        summary.easInitStatus =
+          initRes.ok && appCheck.projectId ? 'completed' : 'failed';
+        if (!initRes.ok) {
+          console.warn(
+            `[Peringatan] "npx eas-cli init" berakhir dengan kode ${initRes.status ?? 'error'}.`,
+          );
+        }
+      } else {
+        summary.easInitStatus = 'declined';
+      }
+    }
+  } else if (!appCheck.exists) {
+    console.warn(
+      `[Peringatan] app.json tidak ditemukan di ${projectDir}; melewati pengecekan EAS projectId & credentials.`,
+    );
+  }
+
+  // 4. Interactive Keystore Setup (eas credentials -p android)
+  if (summary.projectId) {
+    if (dryRun) {
+      summary.easCredentialsStatus = 'dry-run-available';
+      console.log(
+        `[DRY RUN] Project ID EAS terdeteksi (${summary.projectId}); akan menawarkan "npx eas-cli credentials -p android".`,
+      );
+    } else if (nonInteractive || !rlState.current) {
+      summary.easCredentialsStatus = 'skipped-non-interactive';
+    } else {
+      const shouldSetupCreds = await askYesNo(
+        rlState.current,
+        `Project ID EAS siap (${summary.projectId}). Jalankan "npx eas-cli credentials -p android" untuk menyiapkan Android Keystore? (Y/n): `,
+        true,
+      );
+      if (shouldSetupCreds) {
+        console.log(
+          `\nMenjalankan "npx eas-cli credentials -p android" di ${projectDir}...\n`,
+        );
+        const credsRes = runWithSuspendedReadline([
+          'eas-cli',
+          'credentials',
+          '-p',
+          'android',
+        ]);
+        summary.easCredentialsStatus = credsRes.ok ? 'completed' : 'failed';
+        if (!credsRes.ok) {
+          console.warn(
+            `[Peringatan] "npx eas-cli credentials -p android" berakhir dengan kode ${credsRes.status ?? 'error'}.`,
+          );
+        }
+      } else {
+        summary.easCredentialsStatus = 'declined';
+      }
+    }
+  }
+
+  return summary;
+}
+
 function buildRegistryEntry({
   name,
   packageName,
@@ -785,6 +1054,7 @@ function printNextStepsChecklist(
   pushResult,
   screenshotInfo,
   screenshotsUploaded,
+  expoSummary,
 ) {
   console.log('\n=== Ringkasan Onboarding ===');
   console.log(`Aplikasi   : ${entry.name} (${entry.id})`);
@@ -797,6 +1067,26 @@ function printNextStepsChecklist(
   } else {
     console.log(
       `Workflow   : Salin template templates/workflows/${config.stack.templateFile} ke .github/workflows/publish-artdock.yml`,
+    );
+  }
+
+  if (expoSummary) {
+    const easJsonLabel =
+      expoSummary.easJsonStatus === 'created'
+        ? 'dibuat baru'
+        : expoSummary.easJsonStatus === 'dry-run-create'
+          ? 'akan dibuat [DRY RUN]'
+          : 'sudah tersedia';
+    const releaseLabel =
+      expoSummary.releaseScriptStatus === 'copied'
+        ? 'disalin ke scripts/release.mjs'
+        : expoSummary.releaseScriptStatus === 'dry-run-copy'
+          ? 'akan disalin ke scripts/release.mjs [DRY RUN]'
+          : 'sudah tersedia';
+    console.log(`EAS Config : eas.json (${easJsonLabel})`);
+    console.log(`Rilis CLI  : ${releaseLabel}`);
+    console.log(
+      `Project ID : ${expoSummary.projectId || 'belum terisi (jalankan npx eas-cli init)'}`,
     );
   }
 
@@ -838,12 +1128,26 @@ function printNextStepsChecklist(
   );
   if (config.stack.key === 'expo') {
     console.log('   - EXPO_TOKEN             : Access token Expo / EAS');
-  } else if (config.stack.key === 'kotlin' || config.stack.key === 'godot') {
-    console.log(
-      '   - (Opsional) ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD',
-    );
+    if (expoSummary && !expoSummary.projectId) {
+      console.log('2. Jalankan "npx eas-cli init" lalu "npx eas-cli credentials -p android" di folder proyek.');
+      console.log('3. Commit perubahan (workflow, eas.json, scripts/release.mjs, package.json, app.json), lalu jalankan "npm run release".\n');
+    } else if (
+      expoSummary &&
+      expoSummary.easCredentialsStatus !== 'completed'
+    ) {
+      console.log('2. Pastikan Android Keystore sudah disiapkan dengan "npx eas-cli credentials -p android".');
+      console.log('3. Commit perubahan (workflow, eas.json, scripts/release.mjs, package.json), lalu jalankan "npm run release".\n');
+    } else {
+      console.log('2. Commit seluruh perubahan (workflow, eas.json, scripts/release.mjs, package.json), lalu jalankan "npm run release" untuk rilis perdana.\n');
+    }
+  } else {
+    if (config.stack.key === 'kotlin' || config.stack.key === 'godot') {
+      console.log(
+        '   - (Opsional) ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD',
+      );
+    }
+    console.log('2. Commit .github/workflows/publish-artdock.yml, lalu push tag v1.0.0 untuk merilis APK perdana.\n');
   }
-  console.log('2. Commit .github/workflows/publish-artdock.yml, lalu push tag v1.0.0 untuk merilis APK perdana.\n');
 }
 
 async function main() {
@@ -857,7 +1161,7 @@ async function main() {
     ? collectConfigNonInteractive(opts)
     : await collectConfigInteractive(opts);
 
-  const rl = config.rl;
+  const rlState = { current: config.rl };
 
   try {
     let resolvedDir = '';
@@ -911,15 +1215,12 @@ async function main() {
         console.log(`\n[DRY RUN] Akan menulis workflow ${config.stack.templateFile} ke: ${targetPath}`);
       } else {
         let shouldWrite = true;
-        if (fs.existsSync(targetPath) && !opts.force && rl) {
-          const answer = (
-            await rl.question(
-              `File ${targetPath} sudah ada. Timpa? (y/N): `,
-            )
-          )
-            .trim()
-            .toLowerCase();
-          shouldWrite = answer === 'y' || answer === 'yes';
+        if (fs.existsSync(targetPath) && !opts.force && rlState.current) {
+          shouldWrite = await askYesNo(
+            rlState.current,
+            `File ${targetPath} sudah ada. Timpa? (y/N): `,
+            false,
+          );
         }
 
         if (shouldWrite) {
@@ -931,6 +1232,16 @@ async function main() {
           console.log(`\n[Lewati] Tidak menimpa ${targetPath}.`);
         }
       }
+    }
+
+    let expoSummary = null;
+    if (resolvedDir && config.stack.key === 'expo') {
+      expoSummary = await setupExpoProjectAutomation({
+        projectDir: resolvedDir,
+        dryRun: opts.dryRun,
+        nonInteractive: opts.nonInteractive,
+        rlState,
+      });
     }
 
     const { token, source } = resolveRegistryToken();
@@ -946,19 +1257,16 @@ async function main() {
         console.log(`[Lewati] --no-push aktif; entri tidak dikirim ke ${REGISTRY_REPO}.`);
       } else {
         let shouldPush = opts.push === true;
-        if (opts.push === null && rl) {
+        if (opts.push === null && rlState.current) {
           const uploadNote =
             screenshotInfo.items.length > 0
               ? ` dan unggah ${screenshotInfo.items.length} screenshot`
               : '';
-          const answer = (
-            await rl.question(
-              `Token registry ditemukan (${source}). Push entri awal${uploadNote} langsung ke ${REGISTRY_REPO}? (y/N): `,
-            )
-          )
-            .trim()
-            .toLowerCase();
-          shouldPush = answer === 'y' || answer === 'yes';
+          shouldPush = await askYesNo(
+            rlState.current,
+            `Token registry ditemukan (${source}). Push entri awal${uploadNote} langsung ke ${REGISTRY_REPO}? (y/N): `,
+            false,
+          );
         }
 
         if (shouldPush) {
@@ -990,10 +1298,12 @@ async function main() {
       pushResult,
       screenshotInfo,
       screenshotsUploaded,
+      expoSummary,
     );
   } finally {
-    if (rl) {
-      rl.close();
+    if (rlState.current) {
+      rlState.current.close();
+      rlState.current = null;
     }
   }
 }

@@ -165,8 +165,12 @@ function main() {
   let hasCommitted = false;
 
   try {
-    console.log('1/4 Menjalankan validasi TypeScript (npx tsc --noEmit)...');
-    runTypecheck();
+    if (fs.existsSync(path.join(rootDir, 'tsconfig.json'))) {
+      console.log('1/4 Menjalankan validasi TypeScript (npx tsc --noEmit)...');
+      runTypecheck();
+    } else {
+      console.log('1/4 Melewati validasi TypeScript (tsconfig.json tidak ditemukan).');
+    }
 
     if (dryRun) {
       console.log('2/4 [DRY RUN] Melewati penulisan file, git commit, tag, dan push.');
