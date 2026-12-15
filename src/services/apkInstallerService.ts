@@ -1,5 +1,6 @@
-import * as Crypto from 'expo-crypto';
-import { File as ExpoFile } from 'expo-file-system';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
+import { File as ExpoFile, FileMode } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform } from 'react-native';
@@ -253,16 +254,25 @@ export async function openUnknownAppsSettings(
  * `FileSystem.cacheDirectory`, reports progress from `0` to `1`, converts the
  * path into a `content://` URI, and launches the Android system package installer.
  */
+const SHA256_CHUNK_BYTES = 1024 * 1024;
+
 async function computeFileSha256Hex(fileUri: string): Promise<string> {
+  // Chunked incremental hashing: never loads the whole APK into memory.
   const apkFile = new ExpoFile(fileUri);
-  const bytes = await apkFile.bytes();
-  const digestBuffer = await Crypto.digest(
-    Crypto.CryptoDigestAlgorithm.SHA256,
-    bytes,
-  );
-  return Array.from(new Uint8Array(digestBuffer))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
+  const handle = apkFile.open(FileMode.ReadOnly);
+  try {
+    const hasher = sha256.create();
+    for (;;) {
+      const chunk = await handle.readBytes(SHA256_CHUNK_BYTES);
+      if (chunk.length === 0) {
+        break;
+      }
+      hasher.update(chunk);
+    }
+    return bytesToHex(hasher.digest());
+  } finally {
+    handle.close();
+  }
 }
 
 async function verifyDownloadedApkSha256(
