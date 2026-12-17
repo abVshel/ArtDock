@@ -64,6 +64,7 @@ interface SettingsModalProps {
   onUnlockDeveloperMenu: () => Promise<void>;
   onSetDeveloperModeEnabled: (enabled: boolean) => Promise<void>;
   onRefreshInstallPermission: () => Promise<void>;
+  onRefreshSelfStatus?: () => Promise<void>;
   onApkCacheCleared: (deletedCount: number, freedBytes: number) => void;
 }
 
@@ -136,6 +137,7 @@ export function SettingsModal({
   onUnlockDeveloperMenu,
   onSetDeveloperModeEnabled,
   onRefreshInstallPermission,
+  onRefreshSelfStatus,
   onApkCacheCleared,
 }: SettingsModalProps) {
   const insets = useSafeAreaInsets();
@@ -203,10 +205,16 @@ export function SettingsModal({
       setPatNotice(null);
       void refreshModalData();
       void onRefreshInstallPermission();
+      void onRefreshSelfStatus?.();
     } else {
       setPatInput('');
     }
-  }, [onRefreshInstallPermission, refreshModalData, visible]);
+  }, [
+    onRefreshInstallPermission,
+    onRefreshSelfStatus,
+    refreshModalData,
+    visible,
+  ]);
 
   const handleVersionRowPress = () => {
     if (preferences.developerMenuUnlocked || preferences.developerModeEnabled) {

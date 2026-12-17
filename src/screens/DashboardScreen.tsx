@@ -276,10 +276,14 @@ export function DashboardScreen() {
         setSelfInstalledRecord(latestRecord);
         selfInstalledRecordRef.current = latestRecord;
       } else {
-        setInstalledApps((prev) => ({
-          ...prev,
-          [session.app.id]: latestRecord,
-        }));
+        setInstalledApps((prev) => {
+          const next = {
+            ...prev,
+            [session.app.id]: latestRecord,
+          };
+          installedAppsRef.current = next;
+          return next;
+        });
       }
 
       const targetBuild = Number(session.app.buildNumber);
@@ -296,6 +300,7 @@ export function DashboardScreen() {
 
       if (reachedTargetBuild || versionChangedFromPrevious) {
         stopPostInstallPolling();
+        void refreshInstalledApps(appsRef.current, selfAppEntryRef.current);
         if (reachedTargetBuild) {
           showFeedback(
             `${session.app.name} v${latestRecord.versionName} (build ${latestRecord.installedVersionCode}) siap digunakan.`,
@@ -303,7 +308,7 @@ export function DashboardScreen() {
         }
       }
     }
-  }, [showFeedback, stopPostInstallPolling]);
+  }, [refreshInstalledApps, showFeedback, stopPostInstallPolling]);
 
   const startPostInstallPolling = useCallback(
     (app: RegistryApp, previousRecord: InstalledAppRecord | null) => {
@@ -407,14 +412,14 @@ export function DashboardScreen() {
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        void refreshInstalledApps(appsRef.current);
+        void refreshInstalledApps(appsRef.current, selfAppEntryRef.current);
         void refreshInstallPermission();
 
         if (rescanTimerRef.current) {
           clearTimeout(rescanTimerRef.current);
         }
         rescanTimerRef.current = setTimeout(() => {
-          void refreshInstalledApps(appsRef.current);
+          void refreshInstalledApps(appsRef.current, selfAppEntryRef.current);
         }, 1000);
 
         if (postInstallSessionRef.current) {
@@ -735,6 +740,10 @@ export function DashboardScreen() {
     [handleAppAction],
   );
 
+  const handleRefreshSelfStatus = useCallback(async () => {
+    await refreshInstalledApps(appsRef.current, selfAppEntryRef.current);
+  }, [refreshInstalledApps]);
+
   const handleOpenRepo = useCallback(
     async (app: RegistryApp) => {
       const opened = await openExternalUrl(app.repoUrl);
@@ -991,6 +1000,7 @@ export function DashboardScreen() {
         onUnlockDeveloperMenu={handleUnlockDeveloperMenu}
         onSetDeveloperModeEnabled={handleSetDeveloperModeEnabled}
         onRefreshInstallPermission={refreshInstallPermission}
+        onRefreshSelfStatus={handleRefreshSelfStatus}
         onApkCacheCleared={handleApkCacheCleared}
       />
 

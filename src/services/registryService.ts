@@ -1,4 +1,5 @@
-import { Linking } from 'react-native';
+import { requireOptionalNativeModule } from 'expo-modules-core';
+import { Linking, Platform } from 'react-native';
 import appConfig from '../../app.json';
 import type {
   AppInstallAction,
@@ -94,13 +95,42 @@ function appendCacheBuster(rawUrl: string): string {
 
 function parseValidBuildNumber(value: unknown): number | null {
   if (typeof value === 'number') {
-    return Number.isFinite(value) && value >= 0 ? value : null;
+    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : null;
   }
   if (typeof value === 'string' && value.trim().length > 0) {
     const parsed = Number(value.trim());
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+    return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : null;
   }
   return null;
+}
+
+function normalizeVersionLabel(version: string): string {
+  return version.trim().replace(/^v/i, '').toLowerCase();
+}
+
+function parseSemverParts(version: string): number[] | null {
+  const cleaned = normalizeVersionLabel(version).split(/[+-]/)[0]?.trim() || '';
+  if (!cleaned || !/^\d+(\.\d+)*$/.test(cleaned)) {
+    return null;
+  }
+  return cleaned.split('.').map((segment) => Number(segment));
+}
+
+function compareVersionLabels(installedVersion: string, targetVersion: string): number | null {
+  const left = parseSemverParts(installedVersion);
+  const right = parseSemverParts(targetVersion);
+  if (!left || !right) {
+    return null;
+  }
+
+  const maxLen = Math.max(left.length, right.length);
+  for (let i = 0; i < maxLen; i += 1) {
+    const a = left[i] ?? 0;
+    const b = right[i] ?? 0;
+    if (a < b) return -1;
+    if (a > b) return 1;
+  }
+  return 0;
 }
 
 function normalizeAppStatus(rawStatus: unknown, appId: string): AppStatus {
@@ -290,7 +320,15 @@ export function resolveAppAction(
     return 'open';
   }
 
-  return installed.versionName === app.version ? 'open' : 'update';
+  const semverOrder = compareVersionLabels(installed.versionName, app.version);
+  if (semverOrder !== null) {
+    return semverOrder < 0 ? 'update' : 'open';
+  }
+
+  return normalizeVersionLabel(installed.versionName) ===
+    normalizeVersionLabel(app.version)
+    ? 'open'
+    : 'update';
 }
 
 function normalizeScreenshots(raw: unknown): string[] | undefined {
@@ -406,8 +444,10 @@ export async function fetchSingleInstalledAppRecord(
   }
 
   const installedVersionCode =
-    typeof info.versionCode === 'number' && Number.isFinite(info.versionCode)
-      ? info.versionCode
+    typeof info.versionCode === 'number' &&
+    Number.isFinite(info.versionCode) &&
+    info.versionCode > 0
+      ? Math.trunc(info.versionCode)
       : null;
 
   return {
@@ -457,29 +497,103 @@ export function getBundledSelfAppRecord(): InstalledAppRecord {
   };
 }
 
+interface ExpoApplicationNativeModule {
+  applicationId?: string | null;
+  nativeApplicationVersion?: string | null;
+  nativeBuildVersion?: string | null;
+}
+
+function getRunningExpoApplicationRecord(
+  packageId: string,
+): InstalledAppRecord | null {
+  if (Platform.OS !== 'android') {
+    return null;
+  }
+
+  try {
+    const expoAppModule =
+      requireOptionalNativeModule<ExpoApplicationNativeModule>(
+        'ExpoApplication',
+      );
+    if (!expoAppModule) {
+      return null;
+    }
+
+    const runningId = expoAppModule.applicationId?.trim();
+    if (!runningId || runningId !== packageId.trim()) {
+      return null;
+    }
+
+    const installedVersionCode = parseValidBuildNumber(
+      expoAppModule.nativeBuildVersion,
+    );
+    const versionName =
+      typeof expoAppModule.nativeApplicationVersion === 'string' &&
+      expoAppModule.nativeApplicationVersion.trim().length > 0
+        ? expoAppModule.nativeApplicationVersion.trim()
+        : '';
+
+    if (installedVersionCode === null && !versionName) {
+      return null;
+    }
+
+    return {
+      packageId,
+      versionName: versionName || '0.0.0',
+      installedVersionCode,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Queries the native Android bridge for ArtDock's installed package info,
- * falling back to bundled `app.json` metadata when running in non-native mode.
+ * Queries native Android package metadata (`AndroidPackageBridge` and
+ * `ExpoApplication`) for the running ArtDock app, falling back to bundled
+ * `app.json` metadata in non-native environments or when native build code is missing.
  */
 export async function fetchSelfInstalledRecord(
   packageId: string = ARTDOCK_PACKAGE_ID,
 ): Promise<InstalledAppRecord> {
-  const nativeRecord = await fetchSingleInstalledAppRecord(packageId);
-  if (nativeRecord) {
-    if (nativeRecord.installedVersionCode !== null) {
-      return nativeRecord;
+  const [nativeRecord, runningAppRecord] = await Promise.all([
+    fetchSingleInstalledAppRecord(packageId),
+    Promise.resolve(getRunningExpoApplicationRecord(packageId)),
+  ]);
+  const bundled = getBundledSelfAppRecord();
+
+  const resolvedNative = nativeRecord ?? runningAppRecord;
+  if (resolvedNative) {
+    const candidates = [
+      nativeRecord?.installedVersionCode ?? null,
+      runningAppRecord?.installedVersionCode ?? null,
+    ].filter((code): code is number => code !== null && code > 0);
+
+    let resolvedVersionCode =
+      candidates.length > 0 ? Math.max(...candidates) : null;
+
+    const resolvedVersionName =
+      nativeRecord?.versionName && nativeRecord.versionName !== '0.0.0'
+        ? nativeRecord.versionName
+        : runningAppRecord?.versionName && runningAppRecord.versionName !== '0.0.0'
+          ? runningAppRecord.versionName
+          : bundled.versionName;
+
+    if (
+      resolvedVersionCode === null &&
+      normalizeVersionLabel(resolvedVersionName) ===
+        normalizeVersionLabel(bundled.versionName)
+    ) {
+      resolvedVersionCode = bundled.installedVersionCode;
     }
-    const bundled = getBundledSelfAppRecord();
+
     return {
-      ...nativeRecord,
-      installedVersionCode:
-        nativeRecord.versionName === bundled.versionName
-          ? bundled.installedVersionCode
-          : null,
+      packageId,
+      versionName: resolvedVersionName,
+      installedVersionCode: resolvedVersionCode,
     };
   }
 
-  return getBundledSelfAppRecord();
+  return bundled;
 }
 
 /**
