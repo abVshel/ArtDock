@@ -16,6 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppCard } from '../components/AppCard';
 import { AppDetailSheet } from '../components/AppDetailSheet';
 import { NeumorphicBox, NeumorphicButton } from '../components/Neumorphic';
+import { PasscodePromptModal } from '../components/PasscodePromptModal';
 import { SettingsModal } from '../components/SettingsModal';
 import { StationHeader } from '../components/StationHeader';
 import {
@@ -35,6 +36,11 @@ import {
   openUnknownAppsSettings,
 } from '../services/apkInstallerService';
 import {
+  isAppPasscodeUnlocked,
+  lockDeveloperSession,
+  verifyAppPasscode,
+} from '../services/developerSecurityService';
+import {
   ARTDOCK_PACKAGE_ID,
   fetchInstalledAppsMap,
   fetchSelfInstalledRecord,
@@ -43,6 +49,7 @@ import {
   formatRelativeSyncTime,
   getBundledSelfAppRecord,
   hasSelfAppUpdate,
+  isPrivateApp,
   isSelfArtDockApp,
   loadInitialRegistry,
   openExternalUrl,
@@ -129,6 +136,11 @@ export function DashboardScreen() {
   const [selfUpdateError, setSelfUpdateError] = useState<string | null>(null);
   const [selectedDetailApp, setSelectedDetailApp] =
     useState<RegistryApp | null>(null);
+  const [pendingAppChallenge, setPendingAppChallenge] = useState<{
+    app: RegistryApp;
+    intent: 'detail' | 'action';
+    action?: AppInstallAction;
+  } | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackBannerState | null>(null);
 
@@ -439,8 +451,18 @@ export function DashboardScreen() {
 
   const visibleCatalogApps = useMemo(
     () =>
-      filterVisibleCatalogApps(apps, installedApps, preferences.includeBeta),
-    [apps, installedApps, preferences.includeBeta],
+      filterVisibleCatalogApps(
+        apps,
+        installedApps,
+        preferences.includeBeta,
+        preferences.developerModeEnabled,
+      ),
+    [
+      apps,
+      installedApps,
+      preferences.developerModeEnabled,
+      preferences.includeBeta,
+    ],
   );
 
   const visibleAnnouncement = useMemo(() => {
@@ -514,6 +536,29 @@ export function DashboardScreen() {
     [updatePreferences],
   );
 
+  const handleUnlockDeveloperMenu = useCallback(async () => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    await updatePreferences({ developerMenuUnlocked: true });
+  }, [updatePreferences]);
+
+  const handleSetDeveloperModeEnabled = useCallback(
+    async (enabled: boolean) => {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      if (!enabled) {
+        lockDeveloperSession();
+        setPendingAppChallenge(null);
+        setSelectedDetailApp((current) =>
+          current && isPrivateApp(current) ? null : current,
+        );
+      }
+      await updatePreferences({
+        developerModeEnabled: enabled,
+        ...(enabled ? { developerMenuUnlocked: true } : {}),
+      });
+    },
+    [updatePreferences],
+  );
+
   const handleSelectFilter = useCallback((nextFilter: AppFilterTab) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setActiveFilter(nextFilter);
@@ -532,7 +577,7 @@ export function DashboardScreen() {
     [showFeedback],
   );
 
-  const handleAppAction = useCallback(
+  const executeAppAction = useCallback(
     async (app: RegistryApp, action: AppInstallAction) => {
       if (action === 'open') {
         if (isSelfArtDockApp(app.id)) {
@@ -634,6 +679,55 @@ export function DashboardScreen() {
     ],
   );
 
+  const handlePressCard = useCallback((app: RegistryApp) => {
+    if (isPrivateApp(app) && !preferencesRef.current.developerModeEnabled) {
+      showFeedback('Aktifkan Mode Developer untuk mengakses aplikasi privat.', 'warning');
+      return;
+    }
+    if (app.passcodeHash && !isAppPasscodeUnlocked(app)) {
+      setPendingAppChallenge({ app, intent: 'detail' });
+      return;
+    }
+    setSelectedDetailApp(app);
+  }, [showFeedback]);
+
+  const handleAppAction = useCallback(
+    async (app: RegistryApp, action: AppInstallAction) => {
+      if (isPrivateApp(app) && !preferencesRef.current.developerModeEnabled) {
+        showFeedback('Aktifkan Mode Developer untuk mengakses aplikasi privat.', 'warning');
+        return;
+      }
+      if (app.passcodeHash && !isAppPasscodeUnlocked(app)) {
+        setPendingAppChallenge({ app, intent: 'action', action });
+        return;
+      }
+      await executeAppAction(app, action);
+    },
+    [executeAppAction, showFeedback],
+  );
+
+  const handleAppChallengeSubmit = useCallback(
+    async (passcode: string): Promise<string | null> => {
+      if (!pendingAppChallenge) {
+        return null;
+      }
+      const { app, intent, action } = pendingAppChallenge;
+      const valid = verifyAppPasscode(app, passcode);
+      if (!valid) {
+        return 'Sandi aplikasi tidak sesuai.';
+      }
+
+      setPendingAppChallenge(null);
+      if (intent === 'detail') {
+        setSelectedDetailApp(app);
+      } else {
+        await executeAppAction(app, action ?? 'install');
+      }
+      return null;
+    },
+    [executeAppAction, pendingAppChallenge],
+  );
+
   const handlePressSelfUpdate = useCallback(
     (app: RegistryApp) => {
       void handleAppAction(app, 'update');
@@ -665,12 +759,12 @@ export function DashboardScreen() {
           action={action}
           installProgress={cardProgress}
           isAnyBusy={installProgress !== null}
-          onPressCard={setSelectedDetailApp}
+          onPressCard={handlePressCard}
           onPressAction={handleAppAction}
         />
       );
     },
-    [handleAppAction, installProgress, installedApps],
+    [handleAppAction, handlePressCard, installProgress, installedApps],
   );
 
   const selectedDetailProgress =
@@ -894,8 +988,18 @@ export function DashboardScreen() {
         }}
         onToggleAutoCheckUpdates={handleToggleAutoCheckUpdates}
         onToggleIncludeBeta={handleToggleIncludeBeta}
+        onUnlockDeveloperMenu={handleUnlockDeveloperMenu}
+        onSetDeveloperModeEnabled={handleSetDeveloperModeEnabled}
         onRefreshInstallPermission={refreshInstallPermission}
         onApkCacheCleared={handleApkCacheCleared}
+      />
+
+      <PasscodePromptModal
+        visible={pendingAppChallenge !== null}
+        mode="verify-app"
+        appName={pendingAppChallenge?.app.name}
+        onCancel={() => setPendingAppChallenge(null)}
+        onSubmit={handleAppChallengeSubmit}
       />
     </View>
   );

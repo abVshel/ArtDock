@@ -9,6 +9,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +23,16 @@ import {
   getApkCacheStats,
   openUnknownAppsSettings,
 } from '../services/apkInstallerService';
+import {
+  clearGitHubPrivateToken,
+  configureDeveloperPin,
+  getMaskedGitHubPrivateTokenHint,
+  hasDeveloperPinConfigured,
+  isSecureStorageAvailable,
+  lockDeveloperSession,
+  saveGitHubPrivateToken,
+  verifyDeveloperPin,
+} from '../services/developerSecurityService';
 import { COLORS, FONTS, RADII, SPACING } from '../theme/theme';
 import type {
   AppInstallProgress,
@@ -31,6 +42,10 @@ import type {
 } from '../types/registry';
 import { ArtDockLogo } from './ArtDockLogo';
 import { NeumorphicBox, NeumorphicButton } from './Neumorphic';
+import {
+  type PasscodePromptMode,
+  PasscodePromptOverlay,
+} from './PasscodePromptModal';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -46,6 +61,8 @@ interface SettingsModalProps {
   onClose: () => void;
   onToggleAutoCheckUpdates: (enabled: boolean) => Promise<void>;
   onToggleIncludeBeta: (enabled: boolean) => Promise<void>;
+  onUnlockDeveloperMenu: () => Promise<void>;
+  onSetDeveloperModeEnabled: (enabled: boolean) => Promise<void>;
   onRefreshInstallPermission: () => Promise<void>;
   onApkCacheCleared: (deletedCount: number, freedBytes: number) => void;
 }
@@ -57,6 +74,7 @@ interface EditorialPillSwitchProps {
 }
 
 const KNOB_TRAVEL_PX = 20;
+const DEVELOPER_TAP_THRESHOLD = 7;
 
 function EditorialPillSwitch({
   value,
@@ -115,6 +133,8 @@ export function SettingsModal({
   onClose,
   onToggleAutoCheckUpdates,
   onToggleIncludeBeta,
+  onUnlockDeveloperMenu,
+  onSetDeveloperModeEnabled,
   onRefreshInstallPermission,
   onApkCacheCleared,
 }: SettingsModalProps) {
@@ -122,6 +142,22 @@ export function SettingsModal({
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [permissionNotice, setPermissionNotice] = useState<string | null>(null);
   const [cacheNotice, setCacheNotice] = useState<string | null>(null);
+  const [versionTapCount, setVersionTapCount] = useState(0);
+  const [developerTapNotice, setDeveloperTapNotice] = useState<string | null>(
+    null,
+  );
+  const [pinDialogMode, setPinDialogMode] = useState<PasscodePromptMode | null>(
+    null,
+  );
+  const [pinDialogAction, setPinDialogAction] = useState<
+    'enable-dev' | 'change-pin' | null
+  >(null);
+  const [patInput, setPatInput] = useState('');
+  const [hasStoredPat, setHasStoredPat] = useState(false);
+  const [patMaskedHint, setPatMaskedHint] = useState<string | null>(null);
+  const [patNotice, setPatNotice] = useState<string | null>(null);
+  const [isSavingPat, setIsSavingPat] = useState(false);
+  const [secureStoreSupported, setSecureStoreSupported] = useState(true);
   const [localPermissionGranted, setLocalPermissionGranted] = useState<
     boolean | null
   >(installPermissionGranted);
@@ -135,23 +171,151 @@ export function SettingsModal({
     setLocalPermissionGranted(installPermissionGranted);
   }, [installPermissionGranted]);
 
+  const refreshDeveloperSecurityState = useCallback(async () => {
+    const [secureAvailable, tokenHint] = await Promise.all([
+      isSecureStorageAvailable(),
+      getMaskedGitHubPrivateTokenHint(),
+    ]);
+    setSecureStoreSupported(secureAvailable);
+    setHasStoredPat(Boolean(tokenHint));
+    setPatMaskedHint(tokenHint);
+  }, []);
+
   const refreshModalData = useCallback(async () => {
     const [stats, permissionState] = await Promise.all([
       getApkCacheStats(),
       canRequestPackageInstalls(),
+      refreshDeveloperSecurityState(),
     ]);
     setCacheStats(stats);
     setLocalPermissionGranted(permissionState);
-  }, []);
+  }, [refreshDeveloperSecurityState]);
 
   useEffect(() => {
     if (visible) {
       setPermissionNotice(null);
       setCacheNotice(null);
+      setVersionTapCount(0);
+      setDeveloperTapNotice(null);
+      setPinDialogMode(null);
+      setPinDialogAction(null);
+      setPatInput('');
+      setPatNotice(null);
       void refreshModalData();
       void onRefreshInstallPermission();
+    } else {
+      setPatInput('');
     }
   }, [onRefreshInstallPermission, refreshModalData, visible]);
+
+  const handleVersionRowPress = () => {
+    if (preferences.developerMenuUnlocked || preferences.developerModeEnabled) {
+      return;
+    }
+
+    const nextCount = versionTapCount + 1;
+    if (nextCount >= DEVELOPER_TAP_THRESHOLD) {
+      setVersionTapCount(0);
+      setDeveloperTapNotice('Menu Developer dibuka di bagian bawah.');
+      void onUnlockDeveloperMenu();
+      return;
+    }
+
+    setVersionTapCount(nextCount);
+    if (nextCount >= 4) {
+      setDeveloperTapNotice(
+        `Ketuk ${DEVELOPER_TAP_THRESHOLD - nextCount} kali lagi untuk membuka menu Developer.`,
+      );
+    }
+  };
+
+  const handleDeveloperSwitchToggle = async (nextEnabled: boolean) => {
+    if (!nextEnabled) {
+      lockDeveloperSession();
+      setPatInput('');
+      setPatNotice(null);
+      await onSetDeveloperModeEnabled(false);
+      return;
+    }
+
+    const hasPin = await hasDeveloperPinConfigured();
+    setPinDialogAction('enable-dev');
+    setPinDialogMode(hasPin ? 'verify-pin' : 'setup-pin');
+  };
+
+  const handleOpenChangePin = () => {
+    setPinDialogAction('change-pin');
+    setPinDialogMode('setup-pin');
+  };
+
+  const handlePinDialogSubmit = async (pin: string): Promise<string | null> => {
+    if (pinDialogMode === 'setup-pin') {
+      await configureDeveloperPin(pin);
+      if (pinDialogAction === 'enable-dev') {
+        await onSetDeveloperModeEnabled(true);
+        await refreshDeveloperSecurityState();
+      } else {
+        setPatNotice('PIN Developer berhasil diperbarui.');
+      }
+      setPinDialogMode(null);
+      setPinDialogAction(null);
+      return null;
+    }
+
+    if (pinDialogMode === 'verify-pin') {
+      const valid = await verifyDeveloperPin(pin);
+      if (!valid) {
+        return 'PIN atau sandi tidak sesuai.';
+      }
+      await onSetDeveloperModeEnabled(true);
+      await refreshDeveloperSecurityState();
+      setPinDialogMode(null);
+      setPinDialogAction(null);
+      return null;
+    }
+
+    return null;
+  };
+
+  const handleSavePatPress = async () => {
+    const trimmed = patInput.trim();
+    if (!trimmed) {
+      setPatNotice('Masukkan Token GitHub (PAT) terlebih dahulu.');
+      return;
+    }
+
+    setIsSavingPat(true);
+    setPatNotice(null);
+    try {
+      await saveGitHubPrivateToken(trimmed);
+      setPatInput('');
+      await refreshDeveloperSecurityState();
+      setPatNotice(
+        secureStoreSupported
+          ? 'Token tersimpan aman di perangkat.'
+          : 'Token disimpan di memori sesi ini.',
+      );
+    } catch (error) {
+      setPatNotice(
+        error instanceof Error ? error.message : 'Gagal menyimpan token.',
+      );
+    } finally {
+      setIsSavingPat(false);
+    }
+  };
+
+  const handleClearPatPress = async () => {
+    setIsSavingPat(true);
+    setPatNotice(null);
+    try {
+      await clearGitHubPrivateToken();
+      setPatInput('');
+      await refreshDeveloperSecurityState();
+      setPatNotice('Token GitHub privat dihapus.');
+    } finally {
+      setIsSavingPat(false);
+    }
+  };
 
   const handleOpenPermissionSettings = async () => {
     setPermissionNotice(null);
@@ -273,12 +437,21 @@ export function SettingsModal({
                 </View>
 
                 <View style={styles.metaList}>
-                  <View style={styles.metaRow}>
+                  <Pressable
+                    onPress={handleVersionRowPress}
+                    accessibilityRole="button"
+                    accessibilityLabel="Versi terpasang ArtDock"
+                    style={styles.metaRow}
+                  >
                     <Text style={styles.metaLabel}>Terpasang</Text>
                     <Text style={styles.metaValue}>
                       {installedVersionLabel}
                     </Text>
-                  </View>
+                  </Pressable>
+
+                  {developerTapNotice ? (
+                    <Text style={styles.noticeText}>{developerTapNotice}</Text>
+                  ) : null}
 
                   {hasSelfUpdate && selfAppEntry ? (
                     <>
@@ -539,7 +712,173 @@ export function SettingsModal({
                 </Pressable>
               </NeumorphicBox>
 
-              {/* 4. Tentang ArtDock */}
+              {/* 4. Developer / Owner Mode (tersembunyi hingga ketuk versi 7x) */}
+              {preferences.developerMenuUnlocked ||
+              preferences.developerModeEnabled ? (
+                <NeumorphicBox
+                  tone="dark"
+                  variant="raised"
+                  borderRadius={RADII.lg}
+                  contentStyle={styles.sectionCard}
+                >
+                  <View style={styles.sectionHeaderRow}>
+                    <Text style={styles.sectionTitle}>Developer</Text>
+                    <View
+                      style={
+                        preferences.developerModeEnabled
+                          ? styles.devStatusBadgeActive
+                          : styles.devStatusBadgeInactive
+                      }
+                    >
+                      <Text
+                        style={
+                          preferences.developerModeEnabled
+                            ? styles.devStatusBadgeTextActive
+                            : styles.devStatusBadgeTextInactive
+                        }
+                      >
+                        {preferences.developerModeEnabled ? 'Aktif' : 'Nonaktif'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.preferenceRow}>
+                    <View style={styles.preferenceTextBlock}>
+                      <Text style={styles.preferenceLabel}>Mode Developer</Text>
+                      <Text style={styles.preferenceSublabel}>
+                        Tampilkan aplikasi privat & internal.
+                      </Text>
+                    </View>
+
+                    <EditorialPillSwitch
+                      value={preferences.developerModeEnabled}
+                      onValueChange={(value) => {
+                        void handleDeveloperSwitchToggle(value);
+                      }}
+                      accessibilityLabel="Mode Developer"
+                    />
+                  </View>
+
+                  {preferences.developerModeEnabled ? (
+                    <>
+                      <View style={styles.divider} />
+
+                      <View style={styles.patSection}>
+                        <View style={styles.sectionHeaderRow}>
+                          <Text style={styles.preferenceLabel}>
+                            Token GitHub Privat (PAT)
+                          </Text>
+                          <View style={styles.devStatusBadgeInactive}>
+                            <Text style={styles.devStatusBadgeTextInactive}>
+                              {hasStoredPat
+                                ? patMaskedHint || 'Tersimpan'
+                                : 'Opsional'}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <Text style={styles.preferenceSublabel}>
+                          {secureStoreSupported
+                            ? 'Disimpan terenkripsi lokal. Hanya dikirim sebagai Bearer token saat mengunduh APK privat.'
+                            : 'Disimpan di memori sesi ini (SecureStore tidak tersedia).'}
+                        </Text>
+
+                        <TextInput
+                          value={patInput}
+                          onChangeText={(text) => {
+                            setPatInput(text);
+                            if (patNotice) {
+                              setPatNotice(null);
+                            }
+                          }}
+                          placeholder={
+                            hasStoredPat
+                              ? 'Masukkan token baru untuk mengganti...'
+                              : 'ghp_... atau github_pat_...'
+                          }
+                          placeholderTextColor={COLORS.textOnDarkSecondary}
+                          secureTextEntry
+                          autoCapitalize="none"
+                          autoCorrect={false}
+                          style={styles.patInput}
+                        />
+
+                        <View style={styles.patActionsRow}>
+                          <NeumorphicButton
+                            onPress={() => {
+                              void handleSavePatPress();
+                            }}
+                            disabled={isSavingPat || !patInput.trim()}
+                            accessibilityLabel="Simpan Token"
+                            tone="dark"
+                            variant="raised"
+                            backgroundColor={COLORS.textOnDark}
+                            borderWidth={0}
+                            borderRadius={RADII.pill}
+                            style={styles.patSaveButtonWrapper}
+                            contentStyle={styles.patSaveButton}
+                          >
+                            <Text style={styles.primaryActionButtonText}>
+                              Simpan Token
+                            </Text>
+                          </NeumorphicButton>
+
+                          {hasStoredPat ? (
+                            <NeumorphicButton
+                              onPress={() => {
+                                void handleClearPatPress();
+                              }}
+                              disabled={isSavingPat}
+                              accessibilityLabel="Hapus Token"
+                              tone="dark"
+                              variant="raised"
+                              backgroundColor={COLORS.darkElevated}
+                              borderRadius={RADII.pill}
+                              contentStyle={styles.patClearButton}
+                            >
+                              <Text style={styles.patClearButtonText}>
+                                Hapus
+                              </Text>
+                            </NeumorphicButton>
+                          ) : null}
+                        </View>
+
+                        {patNotice ? (
+                          <Text style={styles.noticeText}>{patNotice}</Text>
+                        ) : null}
+                      </View>
+
+                      <View style={styles.divider} />
+
+                      <Pressable
+                        onPress={handleOpenChangePin}
+                        accessibilityRole="button"
+                        accessibilityLabel="Ubah PIN Developer"
+                        style={({ pressed }) => [
+                          styles.preferenceRow,
+                          pressed && styles.cacheActionPressed,
+                        ]}
+                      >
+                        <View style={styles.preferenceTextBlock}>
+                          <Text style={styles.preferenceLabel}>
+                            Ubah PIN Developer
+                          </Text>
+                          <Text style={styles.preferenceSublabel}>
+                            Perbarui PIN atau sandi akses menu Developer.
+                          </Text>
+                        </View>
+                        <Ionicons
+                          name="key-outline"
+                          size={17}
+                          color={COLORS.textOnDarkSecondary}
+                        />
+                      </Pressable>
+                    </>
+                  ) : null}
+                </NeumorphicBox>
+              ) : null}
+
+              {/* 5. Tentang ArtDock */}
               <NeumorphicBox
                 tone="dark"
                 variant="raised"
@@ -568,6 +907,16 @@ export function SettingsModal({
             </ScrollView>
           </View>
         </View>
+
+        <PasscodePromptOverlay
+          visible={pinDialogMode !== null}
+          mode={pinDialogMode ?? 'verify-pin'}
+          onCancel={() => {
+            setPinDialogMode(null);
+            setPinDialogAction(null);
+          }}
+          onSubmit={handlePinDialogSubmit}
+        />
       </View>
     </Modal>
   );
@@ -850,5 +1199,63 @@ const styles = StyleSheet.create({
   aboutSubtitle: {
     color: COLORS.textOnDarkSecondary,
     fontSize: 12.5,
+  },
+  devStatusBadgeActive: {
+    backgroundColor: COLORS.textOnDark,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 4,
+  },
+  devStatusBadgeInactive: {
+    backgroundColor: COLORS.canvasDark,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+    borderRadius: RADII.pill,
+    paddingHorizontal: SPACING.sm,
+    paddingVertical: 4,
+  },
+  devStatusBadgeTextActive: {
+    color: COLORS.canvasDark,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  devStatusBadgeTextInactive: {
+    color: COLORS.textOnDarkSecondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  patSection: {
+    gap: SPACING.sm,
+  },
+  patInput: {
+    backgroundColor: COLORS.canvasDark,
+    borderWidth: 1,
+    borderColor: COLORS.darkBorder,
+    borderRadius: RADII.md,
+    paddingHorizontal: SPACING.md,
+    paddingVertical: 10,
+    color: COLORS.textOnDark,
+    fontSize: 13,
+  },
+  patActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: SPACING.sm,
+  },
+  patSaveButtonWrapper: {
+    flex: 1,
+  },
+  patSaveButton: {
+    paddingVertical: 10,
+    paddingHorizontal: SPACING.md,
+  },
+  patClearButton: {
+    paddingVertical: 10,
+    paddingHorizontal: SPACING.lg,
+  },
+  patClearButtonText: {
+    color: COLORS.textOnDark,
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

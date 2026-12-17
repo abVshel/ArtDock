@@ -43,7 +43,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#111317"
         }
-      ]
+      ],
+      "expo-secure-store"
     ],
     "extra": {
       "eas": {

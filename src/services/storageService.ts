@@ -16,6 +16,8 @@ const PREFERENCES_FILENAME = 'artdock-preferences.json';
 export const DEFAULT_PREFERENCES: ArtDockPreferences = {
   autoCheckUpdatesOnLaunch: true,
   includeBeta: false,
+  developerModeEnabled: false,
+  developerMenuUnlocked: false,
 };
 
 function getDocumentFileUri(fileName: string): string | null {
@@ -27,7 +29,7 @@ function getDocumentFileUri(fileName: string): string | null {
   return `${normalized}${fileName}`;
 }
 
-async function readJsonStorage<T>(fileName: string): Promise<T | null> {
+export async function readJsonStorage<T>(fileName: string): Promise<T | null> {
   const fileUri = getDocumentFileUri(fileName);
   if (fileUri) {
     try {
@@ -54,7 +56,7 @@ async function readJsonStorage<T>(fileName: string): Promise<T | null> {
   return null;
 }
 
-async function writeJsonStorage<T>(fileName: string, data: T): Promise<void> {
+export async function writeJsonStorage<T>(fileName: string, data: T): Promise<void> {
   const serialized = JSON.stringify(data, null, 2);
   const fileUri = getDocumentFileUri(fileName);
   if (fileUri) {
@@ -74,6 +76,11 @@ export async function loadPreferences(): Promise<ArtDockPreferences> {
   const stored = await readJsonStorage<Partial<ArtDockPreferences>>(
     PREFERENCES_FILENAME,
   );
+  const developerModeEnabled =
+    typeof stored?.developerModeEnabled === 'boolean'
+      ? stored.developerModeEnabled
+      : DEFAULT_PREFERENCES.developerModeEnabled;
+
   return {
     autoCheckUpdatesOnLaunch:
       typeof stored?.autoCheckUpdatesOnLaunch === 'boolean'
@@ -83,6 +90,11 @@ export async function loadPreferences(): Promise<ArtDockPreferences> {
       typeof stored?.includeBeta === 'boolean'
         ? stored.includeBeta
         : DEFAULT_PREFERENCES.includeBeta,
+    developerModeEnabled,
+    developerMenuUnlocked:
+      typeof stored?.developerMenuUnlocked === 'boolean'
+        ? stored.developerMenuUnlocked || developerModeEnabled
+        : developerModeEnabled,
   };
 }
 

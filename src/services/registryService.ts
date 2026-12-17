@@ -172,6 +172,8 @@ function sanitizeRegistryApp(entry: unknown, index: number): RegistryApp | null 
   const fileSizeBytes = normalizeFileSizeBytes(app.fileSizeBytes);
   const sha256 = normalizeSha256(app.sha256);
   const channel = normalizeChannel(app.channel);
+  const visibility = normalizeVisibility(app.visibility);
+  const passcodeHash = normalizePasscodeHash(app.passcodeHash);
 
   return {
     id,
@@ -189,6 +191,8 @@ function sanitizeRegistryApp(entry: unknown, index: number): RegistryApp | null 
     ...(fileSizeBytes !== undefined ? { fileSizeBytes } : {}),
     ...(sha256 ? { sha256 } : {}),
     ...(channel ? { channel } : {}),
+    ...(visibility ? { visibility } : {}),
+    ...(passcodeHash ? { passcodeHash } : {}),
     updatedAt,
   };
 }
@@ -317,7 +321,10 @@ function normalizeFileSizeBytes(raw: unknown): number | undefined {
   return Math.round(numeric);
 }
 
-function normalizeSha256(raw: unknown): string | undefined {
+function normalizeHexDigest(
+  raw: unknown,
+  fieldLabel: string,
+): string | undefined {
   if (typeof raw !== 'string') {
     return undefined;
   }
@@ -328,10 +335,18 @@ function normalizeSha256(raw: unknown): string | undefined {
   }
 
   if (!/^[a-f0-9]{64}$/.test(normalized)) {
-    console.warn('[ArtDockRegistry] Malformed sha256 value encountered in registry.');
+    console.warn(`[ArtDockRegistry] Malformed ${fieldLabel} value encountered in registry.`);
   }
 
   return normalized;
+}
+
+function normalizeSha256(raw: unknown): string | undefined {
+  return normalizeHexDigest(raw, 'sha256');
+}
+
+function normalizePasscodeHash(raw: unknown): string | undefined {
+  return normalizeHexDigest(raw, 'passcodeHash');
 }
 
 function normalizeChannel(raw: unknown): RegistryApp['channel'] {
@@ -340,7 +355,20 @@ function normalizeChannel(raw: unknown): RegistryApp['channel'] {
   }
 
   const normalized = raw.trim().toLowerCase();
-  if (normalized === 'beta' || normalized === 'stable') {
+  if (normalized === 'beta' || normalized === 'stable' || normalized === 'internal') {
+    return normalized;
+  }
+
+  return undefined;
+}
+
+function normalizeVisibility(raw: unknown): RegistryApp['visibility'] {
+  if (typeof raw !== 'string') {
+    return undefined;
+  }
+
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'private' || normalized === 'public') {
     return normalized;
   }
 
@@ -473,21 +501,49 @@ export function hasSelfAppUpdate(
 }
 
 /**
- * Hides entries explicitly tagged with `channel: 'beta'` when beta opt-in is
- * disabled, unless that app package is already installed on the device.
+ * Returns `true` when an entry is private or restricted to the internal
+ * developer channel and therefore hidden unless Developer Mode is enabled.
+ */
+export function isPrivateApp(app: RegistryApp): boolean {
+  return app.visibility === 'private' || app.channel === 'internal';
+}
+
+/**
+ * Returns the monochrome badge label for private/internal apps, or `null`
+ * for public catalog entries.
+ */
+export function getPrivateAppBadgeLabel(
+  app: RegistryApp,
+): 'PRIVATE' | 'INTERNAL' | null {
+  if (app.visibility === 'private') {
+    return 'PRIVATE';
+  }
+  if (app.channel === 'internal') {
+    return 'INTERNAL';
+  }
+  return null;
+}
+
+/**
+ * Filters registry entries for visibility:
+ * - Private/internal apps are hidden whenever Developer Mode is off.
+ * - Beta-channel apps are hidden when `includeBeta` is off unless already installed.
  */
 export function filterVisibleCatalogApps(
   catalogApps: RegistryApp[],
   installedApps: InstalledAppsMap,
   includeBeta: boolean,
+  developerModeEnabled: boolean = false,
 ): RegistryApp[] {
-  if (includeBeta) {
-    return catalogApps;
-  }
-
-  return catalogApps.filter(
-    (app) => app.channel !== 'beta' || Boolean(installedApps[app.id]),
-  );
+  return catalogApps.filter((app) => {
+    if (isPrivateApp(app) && !developerModeEnabled) {
+      return false;
+    }
+    if (!includeBeta && app.channel === 'beta' && !installedApps[app.id]) {
+      return false;
+    }
+    return true;
+  });
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { formatInstallProgressLabel } from '../services/apkInstallerService';
+import { getPrivateAppBadgeLabel } from '../services/registryService';
 import {
   ACTION_BUTTON_META,
   COLORS,
@@ -66,6 +67,7 @@ export function AppCard({
   const buttonTextColor = isPrimaryAction
     ? COLORS.canvasDark
     : COLORS.textOnDark;
+  const privateBadgeLabel = getPrivateAppBadgeLabel(app);
 
   return (
     <Pressable
@@ -107,6 +109,19 @@ export function AppCard({
               </Text>
             </View>
           </View>
+
+          {privateBadgeLabel ? (
+            <View style={styles.privateBadgeRow}>
+              <View style={styles.privateBadge}>
+                <Ionicons
+                  name="lock-closed"
+                  size={9.5}
+                  color={COLORS.textOnDark}
+                />
+                <Text style={styles.privateBadgeText}>{privateBadgeLabel}</Text>
+              </View>
+            </View>
+          ) : null}
 
           <Text style={styles.description} numberOfLines={2}>
             {app.description}
@@ -231,6 +246,27 @@ const styles = StyleSheet.create({
   },
   versionTextHighlight: {
     color: COLORS.textOnDark,
+  },
+  privateBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  privateBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.darkElevated,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderRadius: RADII.pill,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  privateBadgeText: {
+    color: COLORS.textOnDark,
+    fontSize: 9.5,
+    fontWeight: '700',
+    letterSpacing: 0.6,
   },
   actionButton: {
     gap: 5,

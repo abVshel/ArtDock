@@ -248,6 +248,7 @@ export async function checkAndNotifyBackgroundUpdates(): Promise<BackgroundFetch
       syncResult.catalogApps,
       installedApps,
       preferences.includeBeta,
+      preferences.developerModeEnabled,
     );
 
     const pendingUpdates: PendingNotificationApp[] = [];

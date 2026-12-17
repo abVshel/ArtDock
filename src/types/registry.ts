@@ -3,7 +3,9 @@
  */
 export type AppStatus = 'development' | 'beta' | 'stable' | 'production';
 
-export type AppReleaseChannel = 'stable' | 'beta';
+export type AppReleaseChannel = 'stable' | 'beta' | 'internal';
+
+export type AppVisibility = 'public' | 'private';
 
 export interface RegistryAnnouncement {
   message: string;
@@ -41,6 +43,8 @@ export interface RegistryApp {
   fileSizeBytes?: number;
   sha256?: string;
   channel?: AppReleaseChannel;
+  visibility?: AppVisibility;
+  passcodeHash?: string;
   updatedAt: string;
 }
 
@@ -99,6 +103,8 @@ export interface RegistrySyncState {
 export interface ArtDockPreferences {
   autoCheckUpdatesOnLaunch: boolean;
   includeBeta: boolean;
+  developerModeEnabled: boolean;
+  developerMenuUnlocked: boolean;
 }
 
 export interface CachedRegistryPayload {

@@ -24,6 +24,7 @@ import {
 import {
   extractWhatsNewItems,
   formatIsoDate,
+  getPrivateAppBadgeLabel,
 } from '../services/registryService';
 import {
   ACTION_BUTTON_META,
@@ -165,6 +166,9 @@ export function AppDetailSheet({
   }, []);
 
   const activeApp = app ?? renderedApp;
+  const privateAccessLabel = activeApp
+    ? getPrivateAppBadgeLabel(activeApp)
+    : null;
   const whatsNewItems = useMemo(
     () => (activeApp ? extractWhatsNewItems(activeApp) : []),
     [activeApp],
@@ -429,6 +433,19 @@ export function AppDetailSheet({
                         <Text style={styles.metaLabel}>Ukuran</Text>
                         <Text style={styles.metaValue}>
                           {formatBytes(activeApp.fileSizeBytes)}
+                        </Text>
+                      </View>
+                    </>
+                  ) : null}
+                  {privateAccessLabel ? (
+                    <>
+                      <View style={styles.metaDivider} />
+                      <View style={styles.metaRow}>
+                        <Text style={styles.metaLabel}>Akses</Text>
+                        <Text style={styles.metaValue}>
+                          {privateAccessLabel === 'INTERNAL'
+                            ? 'Internal Developer'
+                            : 'Privat'}
                         </Text>
                       </View>
                     </>

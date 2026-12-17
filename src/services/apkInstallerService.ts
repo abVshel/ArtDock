@@ -6,6 +6,12 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { Platform } from 'react-native';
 import appConfig from '../../app.json';
 import type { RegistryApp } from '../types/registry';
+import {
+  getGitHubPrivateToken,
+  isAppPasscodeUnlocked,
+} from './developerSecurityService';
+import { isPrivateApp } from './registryService';
+import { loadPreferences } from './storageService';
 
 export type DownloadProgressHandler = (
   progress: number,
@@ -322,6 +328,52 @@ async function verifyDownloadedApkSha256(
   }
 }
 
+const GITHUB_RELEASE_DOWNLOAD_REGEX =
+  /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/(?:download\/([^/]+)|(latest)\/download)\/([^/?#]+)/i;
+
+async function resolvePrivateDownloadUrl(
+  apkUrl: string,
+  token: string,
+): Promise<string> {
+  const match = apkUrl.trim().match(GITHUB_RELEASE_DOWNLOAD_REGEX);
+  if (!match) {
+    return apkUrl;
+  }
+
+  const [, owner, repo, tag, latestSegment, rawAssetName] = match;
+  const releaseEndpoint = latestSegment
+    ? `https://api.github.com/repos/${owner}/${repo}/releases/latest`
+    : `https://api.github.com/repos/${owner}/${repo}/releases/tags/${encodeURIComponent(tag)}`;
+
+  try {
+    const response = await fetch(releaseEndpoint, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+    if (!response.ok) {
+      return apkUrl;
+    }
+
+    const releasePayload = (await response.json()) as {
+      assets?: { name?: string; url?: string }[];
+    };
+    const decodedAssetName = decodeURIComponent(rawAssetName);
+    const matchedAsset = releasePayload.assets?.find(
+      (asset) =>
+        asset &&
+        typeof asset.url === 'string' &&
+        (asset.name === rawAssetName || asset.name === decodedAssetName),
+    );
+    return matchedAsset?.url || apkUrl;
+  } catch {
+    return apkUrl;
+  }
+}
+
 export async function downloadAndInstallApk(
   app: RegistryApp,
   onProgress?: DownloadProgressHandler,
@@ -334,18 +386,50 @@ export async function downloadAndInstallApk(
     );
   }
 
+  const appIsPrivate = isPrivateApp(app);
+  if (appIsPrivate) {
+    const preferences = await loadPreferences();
+    if (!preferences.developerModeEnabled) {
+      throw new ApkInstallError(
+        'Aplikasi privat hanya dapat diunduh saat Mode Developer aktif.',
+        'DOWNLOAD_FAILED',
+      );
+    }
+  }
+
+  if (app.passcodeHash && !isAppPasscodeUnlocked(app)) {
+    throw new ApkInstallError(
+      'Verifikasi sandi aplikasi diperlukan sebelum mengunduh APK.',
+      'DOWNLOAD_FAILED',
+    );
+  }
+
   const localApkUri = buildCacheApkUri(app);
   onProgress?.(0);
 
   // Remove stale APK installers from cache before downloading a fresh package.
   await clearApkCache();
 
+  let downloadUrl = app.apkUrl;
+  const downloadOptions: FileSystem.DownloadOptions = {};
+
+  if (appIsPrivate) {
+    const githubToken = await getGitHubPrivateToken();
+    if (githubToken) {
+      downloadUrl = await resolvePrivateDownloadUrl(app.apkUrl, githubToken);
+      downloadOptions.headers = {
+        Authorization: `Bearer ${githubToken}`,
+        Accept: 'application/octet-stream',
+      };
+    }
+  }
+
   let downloadedUri: string;
   try {
     const downloadResumable = FileSystem.createDownloadResumable(
-      app.apkUrl,
+      downloadUrl,
       localApkUri,
-      {},
+      downloadOptions,
       ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
         onProgress?.(
           normalizeDownloadProgress(
@@ -370,8 +454,15 @@ export async function downloadAndInstallApk(
       const statusSuffix = downloadResult?.status
         ? ` (HTTP ${downloadResult.status})`
         : '';
+      const privateHint =
+        appIsPrivate &&
+        (downloadResult?.status === 401 ||
+          downloadResult?.status === 403 ||
+          downloadResult?.status === 404)
+          ? ' Periksa Token GitHub Privat (PAT) di Pengaturan Developer.'
+          : ' Pastikan URL rilis tersedia.';
       throw new ApkInstallError(
-        `Gagal mengunduh file APK${statusSuffix}. Pastikan URL rilis tersedia.`,
+        `Gagal mengunduh file APK${statusSuffix}.${privateHint}`,
         'DOWNLOAD_FAILED',
       );
     }
