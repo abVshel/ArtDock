@@ -663,6 +663,46 @@ async function setupExpoProjectAutomation({
     }
   } else {
     summary.easJsonStatus = 'exists';
+    try {
+      const existingEas = JSON.parse(fs.readFileSync(easJsonPath, 'utf8'));
+      if (existingEas?.cli?.appVersionSource === 'remote') {
+        if (dryRun) {
+          console.log(
+            '[DRY RUN] eas.json memakai cli.appVersionSource "remote"; akan menawarkan perubahan ke "local" agar versionCode APK sinkron dengan app.json.',
+          );
+        } else {
+          let shouldSetLocal = false;
+          if (!nonInteractive && rlState.current) {
+            shouldSetLocal = await askYesNo(
+              rlState.current,
+              'eas.json memakai "appVersionSource": "remote" (dapat membuat buildNumber registry tidak sinkron dengan APK). Ubah ke "local"? (Y/n): ',
+              true,
+            );
+          }
+          if (shouldSetLocal) {
+            existingEas.cli = {
+              ...(existingEas.cli || {}),
+              appVersionSource: 'local',
+            };
+            fs.writeFileSync(
+              easJsonPath,
+              `${JSON.stringify(existingEas, null, 2)}\n`,
+              'utf8',
+            );
+            summary.easJsonStatus = 'updated-local';
+            console.log(
+              `[OK] Mengubah cli.appVersionSource menjadi "local" di: ${easJsonPath}`,
+            );
+          } else {
+            console.warn(
+              '[Peringatan] eas.json masih memakai "appVersionSource": "remote". Pastikan workflow publish membaca versionCode dari APK hasil build.',
+            );
+          }
+        }
+      }
+    } catch {
+      // Ignore unparseable existing eas.json
+    }
   }
 
   // 2. Auto-Copy Generic Release Script & package.json "release"

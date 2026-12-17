@@ -112,8 +112,13 @@ jobs:
 
           FILE_SIZE_BYTES=$(wc -c < "$APK_OUTPUT" | tr -d '[:space:]')
           APK_SHA256=$(sha256sum "$APK_OUTPUT" | awk '{print tolower($1)}')
+          AAPT2_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 2 -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          APK_VERSION_CODE=""
+          if [ -n "$AAPT2_BIN" ]; then
+            APK_VERSION_CODE=$("$AAPT2_BIN" dump badging "$APK_OUTPUT" 2>/dev/null | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1 || true)
+          fi
 
-          node << 'EOF'
+          APK_VERSION_CODE="$APK_VERSION_CODE" node << 'EOF'
           const fs = require('fs');
           const { execSync } = require('child_process');
 
@@ -143,9 +148,14 @@ jobs:
 
           const tagSemverMatch = String(tag).match(/^v?(\d+\.\d+\.\d+)/);
           const version = tagSemverMatch ? tagSemverMatch[1] : (expo.version || '1.0.0');
-          const buildNumber = Number.isInteger(Number(android.versionCode)) && Number(android.versionCode) > 0
-            ? Number(android.versionCode)
-            : Number(process.env.GITHUB_RUN_NUMBER || 1);
+          const apkVersionCode = Number(process.env.APK_VERSION_CODE || 0);
+          const appJsonVersionCode = Number(android.versionCode || 0);
+          const buildNumber =
+            Number.isInteger(apkVersionCode) && apkVersionCode > 0
+              ? apkVersionCode
+              : Number.isInteger(appJsonVersionCode) && appJsonVersionCode > 0
+                ? appJsonVersionCode
+                : Number(process.env.GITHUB_RUN_NUMBER || 1);
 
           const rawIconPath =
             expo.icon ||

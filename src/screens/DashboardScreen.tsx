@@ -560,8 +560,11 @@ export function DashboardScreen() {
         developerModeEnabled: enabled,
         ...(enabled ? { developerMenuUnlocked: true } : {}),
       });
+      if (enabled) {
+        void refreshInstalledApps(appsRef.current, selfAppEntryRef.current);
+      }
     },
-    [updatePreferences],
+    [refreshInstalledApps, updatePreferences],
   );
 
   const handleSelectFilter = useCallback((nextFilter: AppFilterTab) => {
