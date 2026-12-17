@@ -31,6 +31,7 @@
     "web": "expo start --web",
     "typecheck": "tsc --noEmit",
     "register-app": "node scripts/register-app.mjs",
+    "sync-screenshots": "node scripts/sync-screenshots.mjs",
     "release": "node scripts/release.mjs patch",
     "release:minor": "node scripts/release.mjs minor",
     "release:major": "node scripts/release.mjs major"
