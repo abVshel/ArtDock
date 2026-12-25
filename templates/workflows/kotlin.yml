@@ -152,8 +152,16 @@ jobs:
 
           FILE_SIZE_BYTES=$(wc -c < "$APK_OUTPUT" | tr -d '[:space:]')
           APK_SHA256=$(sha256sum "$APK_OUTPUT" | awk '{print tolower($1)}')
+          AAPT2_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -maxdepth 2 -name aapt2 -type f 2>/dev/null | sort -V | tail -n 1 || true)
+          APK_VERSION_CODE=""
+          APK_VERSION_NAME=""
+          if [ -n "$AAPT2_BIN" ]; then
+            BADGING_OUT=$("$AAPT2_BIN" dump badging "$APK_OUTPUT" 2>/dev/null || true)
+            APK_VERSION_CODE=$(echo "$BADGING_OUT" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" | head -n 1 || true)
+            APK_VERSION_NAME=$(echo "$BADGING_OUT" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -n 1 || true)
+          fi
 
-          node << 'EOF'
+          APK_VERSION_CODE="$APK_VERSION_CODE" APK_VERSION_NAME="$APK_VERSION_NAME" node << 'EOF'
           const fs = require('fs');
           const { execSync } = require('child_process');
 
@@ -161,6 +169,18 @@ jobs:
           for (const candidate of ['app/build.gradle.kts', 'app/build.gradle']) {
             if (fs.existsSync(candidate)) {
               gradleContent += fs.readFileSync(candidate, 'utf8') + '\n';
+            }
+          }
+
+          const versionProps = {};
+          if (fs.existsSync('version.properties')) {
+            for (const rawLine of fs.readFileSync('version.properties', 'utf8').split(/\r?\n/)) {
+              const line = rawLine.trim();
+              if (!line || line.startsWith('#')) continue;
+              const eqIdx = line.indexOf('=');
+              if (eqIdx > 0) {
+                versionProps[line.slice(0, eqIdx).trim()] = line.slice(eqIdx + 1).trim();
+              }
             }
           }
 
@@ -175,24 +195,37 @@ jobs:
             ? 'beta'
             : 'stable';
 
+          const apkVersionName = (process.env.APK_VERSION_NAME || '').trim();
+          const propsVersionName = (versionProps.VERSION_NAME || '').trim();
+          const fallbackVersionName =
+            apkVersionName ||
+            propsVersionName ||
+            (versionNameMatch && versionNameMatch[1]) ||
+            '1.0.0';
+
           let tag;
           if (process.env.GITHUB_REF_TYPE === 'tag') {
             tag = process.env.GITHUB_REF_NAME;
           } else if (process.env.INPUT_TAG_NAME && process.env.INPUT_TAG_NAME.trim()) {
             tag = process.env.INPUT_TAG_NAME.trim();
           } else {
-            const fallbackVer = (versionNameMatch && versionNameMatch[1]) || '1.0.0';
-            tag = `v${fallbackVer}-build.${process.env.GITHUB_RUN_NUMBER}`;
+            tag = `v${fallbackVersionName}-build.${process.env.GITHUB_RUN_NUMBER}`;
           }
 
           const tagSemverMatch = String(tag).match(/^v?(\d+\.\d+\.\d+)/);
-          const version = tagSemverMatch
-            ? tagSemverMatch[1]
-            : ((versionNameMatch && versionNameMatch[1]) || '1.0.0');
-          const parsedCode = versionCodeMatch ? Number(versionCodeMatch[1]) : NaN;
-          const buildNumber = Number.isInteger(parsedCode) && parsedCode > 0
-            ? parsedCode
-            : Number(process.env.GITHUB_RUN_NUMBER || 1);
+          const version = tagSemverMatch ? tagSemverMatch[1] : fallbackVersionName;
+
+          const apkVersionCode = Number(process.env.APK_VERSION_CODE || 0);
+          const propsVersionCode = Number(versionProps.VERSION_CODE || 0);
+          const gradleVersionCode = versionCodeMatch ? Number(versionCodeMatch[1]) : 0;
+          const buildNumber =
+            Number.isInteger(apkVersionCode) && apkVersionCode > 0
+              ? apkVersionCode
+              : Number.isInteger(propsVersionCode) && propsVersionCode > 0
+                ? propsVersionCode
+                : Number.isInteger(gradleVersionCode) && gradleVersionCode > 0
+                  ? gradleVersionCode
+                  : Number(process.env.GITHUB_RUN_NUMBER || 1);
 
           let tags = [];
           try {
